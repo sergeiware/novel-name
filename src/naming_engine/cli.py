@@ -16,6 +16,11 @@ from naming_engine.mcp_server import run_stdio_server
 from naming_engine.models import REVIEW_VERDICTS
 from naming_engine.prefilter import prefilter_candidates
 from naming_engine.profiles import available_profiles, load_profile
+from naming_engine.review_doc import (
+    import_review_markdown,
+    import_transcript_text,
+    render_review_markdown,
+)
 from naming_engine.storage.adapter import StorageAdapter
 from naming_engine.verifiers import (
     AsyncVerificationRunner,
@@ -24,8 +29,8 @@ from naming_engine.verifiers import (
 )
 
 app = typer.Typer(
-    name="name-gen",
-    help="Programmatic and agentic naming engine (alias: ng).",
+    name="novel-name",
+    help="Programmatic and agentic naming engine (aliases: nn, ng).",
     no_args_is_help=True,
 )
 
@@ -360,7 +365,8 @@ def cmd_import_history(
 def cmd_export(
     project: str = typer.Option(..., "--project", "-p", help="Project slug."),
     limit: int = typer.Option(50, "--limit", "-n", help="Max survivors to include."),
-    output: Path | None = typer.Option(None, "--output", "-o", help="Write JSON to path."),
+    fmt: str = typer.Option("json", "--format", help="json or review-md."),
+    output: Path | None = typer.Option(None, "--output", "-o", help="Write output to path."),
     db: str | None = typer.Option(None, "--db", help="Database URL."),
 ) -> None:
     """Export verified survivors and calibrated taste context for agentic scoring."""
@@ -420,7 +426,10 @@ def cmd_export(
             for s in survivors
         ],
     }
-    text = json.dumps(payload, indent=2, default=str)
+    if fmt == "review-md":
+        text = render_review_markdown(proj, survivors, rules, reviews)
+    else:
+        text = json.dumps(payload, indent=2, default=str)
     if output is not None:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(text, encoding="utf-8")
@@ -428,6 +437,44 @@ def cmd_export(
     else:
         typer.echo(text)
 
+
+
+@app.command("import-review")
+def cmd_import_review(
+    project: str = typer.Option(..., "--project", "-p", help="Project slug."),
+    file: Path = typer.Option(..., "--file", "-f", help="Markdown Naming Review Doc path."),
+    batch_id: str | None = typer.Option(None, "--batch-id", help="Optional batch id."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+) -> None:
+    """Import Verdict and Feedback columns from a Markdown Naming Review Doc."""
+    store = _storage(db)
+    proj = store.get_project(project)
+    if not proj:
+        typer.echo(f"Unknown project: {project}", err=True)
+        raise typer.Exit(code=1)
+    count = import_review_markdown(
+        store, proj["id"], file.read_text(encoding="utf-8"), batch_id=batch_id
+    )
+    typer.echo(json.dumps({"project": project, "reviews_imported": count}, indent=2))
+
+
+@app.command("import-transcript")
+def cmd_import_transcript(
+    file: Path = typer.Option(..., "--file", "-f", help="Naming transcript markdown/text path."),
+    project: str | None = typer.Option(None, "--project", "-p", help="Optional project slug."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+) -> None:
+    """Ingest taste rules and verdicts from a prior naming transcript."""
+    store = _storage(db)
+    proj_id = None
+    if project:
+        proj = store.get_project(project)
+        if not proj:
+            typer.echo(f"Unknown project: {project}", err=True)
+            raise typer.Exit(code=1)
+        proj_id = proj["id"]
+    summary = import_transcript_text(store, proj_id, file.read_text(encoding="utf-8"))
+    typer.echo(json.dumps(summary, indent=2))
 
 @app.command("plugins")
 def cmd_plugins() -> None:

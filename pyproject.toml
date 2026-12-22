@@ -3,8 +3,8 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "name-gen"
-version = "0.1.0"
+name = "novel-name"
+version = "0.2.0"
 description = "Programmatic and agentic naming engine: zero-token bulk generation, async registry collision verification, and persistent taste memory."
 readme = "README.md"
 license = { text = "MIT" }
@@ -29,6 +29,8 @@ dev = [
 ]
 
 [project.scripts]
+novel-name = "naming_engine.cli:app"
+nn = "naming_engine.cli:app"
 name-gen = "naming_engine.cli:app"
 ng = "naming_engine.cli:app"
 naming = "naming_engine.cli:app"

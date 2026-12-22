@@ -33,6 +33,8 @@ def list_generators() -> dict[str, GeneratorPlugin]:
     from naming_engine.generators.combinatorial_permuter import CombinatorialPermuter
     from naming_engine.generators.datamuse_expander import DatamuseExpander
     from naming_engine.generators.phonetic_synth import PhoneticSynth
+    from naming_engine.generators.wikipedia_miner import WikipediaDomainMiner
+    from naming_engine.generators.wiktionary_miner import WiktionaryEtymologyMiner
     from naming_engine.generators.wordnet_walker import WordNetWalker
 
     registry: dict[str, GeneratorPlugin] = {
@@ -40,6 +42,8 @@ def list_generators() -> dict[str, GeneratorPlugin]:
         "phonetic_synth": PhoneticSynth(),
         "combinatorial_permuter": CombinatorialPermuter(),
         "datamuse_expander": DatamuseExpander(),
+        "wikipedia_miner": WikipediaDomainMiner(),
+        "wiktionary_miner": WiktionaryEtymologyMiner(),
     }
     for ep in entry_points(group="naming_engine.generators"):
         try:
