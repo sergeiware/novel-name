@@ -14,7 +14,7 @@ from naming_engine.models import CollisionResult
 from naming_engine.profiles import DomainProfile
 from naming_engine.storage.adapter import StorageAdapter
 
-DEFAULT_USER_AGENT = "name-gen/0.1.0 (+https://github.com/sergeiware/name-gen)"
+DEFAULT_USER_AGENT = "novel-name/0.2.0 (+https://github.com/sergeiware/novel-name)"
 
 
 class TokenBucket:

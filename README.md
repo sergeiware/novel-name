@@ -2,7 +2,7 @@
 
 A modular, open-source **Programmatic and Agentic Naming Engine**.
 
-Instead of burning LLM tokens brainstorming names that fail a 200ms `404` check, `name-gen` inverts the funnel:
+Instead of burning LLM tokens brainstorming names that fail a 200ms `404` check, `novel-name` inverts the funnel:
 
 1. **Stage 1 — Programmatic Generation (0 LLM tokens):** Walk Open English WordNet synsets (`wordnet_walker`), scan CMUdict's 134k ARPAbet entries by length/syllables/stress (`phonetic_synth`), and permute roots/affixes/blends/wildcards (`combinatorial_permuter`).
 2. **Stage 2 — Deterministic Pre-Filtering:** Prune prior rejections/skips, POSIX CLI binaries, banned prefixes/suffixes, regex taste rules, non-dictionary spellings, and compute phonetic punch/ergonomics scores.
