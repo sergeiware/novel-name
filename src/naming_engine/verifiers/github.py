@@ -161,7 +161,7 @@ class GitHubVerifier:
                         "POST",
                         "https://api.github.com/graphql",
                         headers=headers,
-                        json={"query": query},
+                        json_body={"query": query},
                         limiter=limiter,
                         base_delay=base_delay,
                     )

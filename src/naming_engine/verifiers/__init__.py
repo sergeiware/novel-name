@@ -48,6 +48,7 @@ async def request_with_backoff(
     *,
     headers: dict[str, str] | None = None,
     params: dict[str, Any] | None = None,
+    json_body: dict[str, Any] | None = None,
     limiter: TokenBucket | None = None,
     max_retries: int = 3,
     base_delay: float = 0.5,
@@ -57,7 +58,7 @@ async def request_with_backoff(
         if limiter is not None:
             await limiter.acquire()
         try:
-            resp = await client.request(method, url, headers=headers, params=params)
+            resp = await client.request(method, url, headers=headers, params=params, json=json_body)
         except (httpx.TimeoutException, httpx.TransportError) as exc:
             last_exc = exc
             if attempt >= max_retries:
