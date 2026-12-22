@@ -1,0 +1,41 @@
+name: startup-company
+description: Startup, brand, and company names verified across domains and GitHub.
+
+prefilter:
+  min_length: 4
+  max_length: 10
+  min_syllables: 1
+  max_syllables: 3
+  normal_spelling_only: false
+  exclude_posix_binaries: false
+  min_vowel_ratio: 0.20
+  max_consonant_cluster: 3
+  banned_prefixes: []
+  banned_suffixes:
+    - "ify"
+    - "ly"
+    - "hq"
+
+generators:
+  default:
+    - datamuse_expander
+    - wordnet_walker
+    - phonetic_synth
+    - combinatorial_permuter
+
+verification:
+  retry_base_delay: 0.5
+  github_taken_min_stars: 100
+  github_soft_min_stars: 10
+  ttl_days:
+    domain_com: 14
+    domain_ai: 14
+    domain_io: 14
+    github: 7
+  tiers:
+    - name: primary_domains
+      surfaces: ["domain_com"]
+      fail_statuses: ["taken"]
+    - name: secondary_surfaces
+      surfaces: ["domain_ai", "domain_io", "github"]
+      fail_statuses: ["taken"]

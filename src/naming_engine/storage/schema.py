@@ -1,0 +1,108 @@
+"""SQLAlchemy 2.0 Core schema shared across SQLite and Postgres."""
+
+from __future__ import annotations
+
+from sqlalchemy import (
+    JSON,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    MetaData,
+    Table,
+    Text,
+    UniqueConstraint,
+)
+
+metadata = MetaData()
+
+projects = Table(
+    "projects",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("slug", Text, nullable=False, unique=True),
+    Column("domain_profile", Text, nullable=False),
+    Column("brief_json", JSON, nullable=False),
+    Column("status", Text, nullable=False, default="active"),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+generation_runs = Table(
+    "generation_runs",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("project_id", Text, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False),
+    Column("generators_json", JSON, nullable=False),
+    Column("config_json", JSON, nullable=False),
+    Column("raw_count", Float, nullable=False, default=0),
+    Column("filtered_count", Float, nullable=False, default=0),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+candidates = Table(
+    "candidates",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("project_id", Text, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False),
+    Column("run_id", Text, ForeignKey("generation_runs.id", ondelete="SET NULL"), nullable=True),
+    Column("name", Text, nullable=False),
+    Column("normalized_name", Text, nullable=False),
+    Column("generator_name", Text, nullable=False),
+    Column("generation_meta", JSON, nullable=False),
+    Column("stage_status", Text, nullable=False, default="generated"),
+    Column("phonetic_score", Float, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    UniqueConstraint("project_id", "normalized_name", name="uq_candidates_project_norm"),
+)
+
+collision_cache = Table(
+    "collision_cache",
+    metadata,
+    Column("normalized_name", Text, primary_key=True),
+    Column("surface", Text, primary_key=True),
+    Column("status", Text, nullable=False),
+    Column("evidence_json", JSON, nullable=False),
+    Column("checked_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+)
+
+agent_evaluations = Table(
+    "agent_evaluations",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("candidate_id", Text, ForeignKey("candidates.id", ondelete="CASCADE"), nullable=False),
+    Column("model_id", Text, nullable=False),
+    Column("composite_score", Float, nullable=False),
+    Column("rubric_scores", JSON, nullable=False),
+    Column("rationale", Text, nullable=False),
+    Column("evaluated_at", DateTime(timezone=True), nullable=False),
+)
+
+human_reviews = Table(
+    "human_reviews",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("candidate_id", Text, ForeignKey("candidates.id", ondelete="CASCADE"), nullable=False),
+    Column("verdict", Text, nullable=False),
+    Column("reason_tags", JSON, nullable=False),
+    Column("feedback_note", Text, nullable=False, default=""),
+    Column("batch_id", Text, nullable=True),
+    Column("reviewed_at", DateTime(timezone=True), nullable=False),
+)
+
+taste_rules = Table(
+    "taste_rules",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("project_id", Text, ForeignKey("projects.id", ondelete="CASCADE"), nullable=True),
+    Column("scope", Text, nullable=False, default="global"),
+    Column("polarity", Text, nullable=False),
+    Column("rule_type", Text, nullable=False),
+    Column("pattern_or_text", Text, nullable=False),
+)
+
+Index("ix_candidates_project_status", candidates.c.project_id, candidates.c.stage_status)
+Index("ix_collision_cache_expires", collision_cache.c.expires_at)
+Index("ix_human_reviews_candidate", human_reviews.c.candidate_id)
+Index("ix_taste_rules_scope", taste_rules.c.scope, taste_rules.c.project_id)

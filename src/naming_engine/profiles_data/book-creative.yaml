@@ -1,0 +1,30 @@
+name: book-creative
+description: Book, series, newsletter, or creative project names (phonetic & semantic focus).
+
+prefilter:
+  min_length: 3
+  max_length: 16
+  min_syllables: 1
+  max_syllables: 4
+  normal_spelling_only: false
+  exclude_posix_binaries: false
+  min_vowel_ratio: 0.18
+  max_consonant_cluster: 3
+  banned_prefixes: []
+  banned_suffixes: []
+
+generators:
+  default:
+    - datamuse_expander
+    - wordnet_walker
+    - phonetic_synth
+    - combinatorial_permuter
+
+verification:
+  retry_base_delay: 0.5
+  ttl_days:
+    domain_com: 30
+  tiers:
+    - name: domain_check
+      surfaces: ["domain_com"]
+      fail_statuses: ["taken"]

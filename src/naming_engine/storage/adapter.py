@@ -1,0 +1,517 @@
+"""SQLAlchemy 2.0 Core StorageAdapter supporting SQLite and Postgres."""
+
+from __future__ import annotations
+
+import os
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import Engine, and_, create_engine, delete, func, insert, select, text, update
+from sqlalchemy.engine import make_url
+
+from naming_engine.models import REVIEW_VERDICTS, CandidateSeed, CollisionResult, TasteRule
+from naming_engine.storage.schema import (
+    agent_evaluations,
+    candidates,
+    collision_cache,
+    generation_runs,
+    human_reviews,
+    metadata,
+    projects,
+    taste_rules,
+)
+
+
+def default_db_url() -> str:
+    env_url = os.environ.get("NAMING_DB_URL")
+    if env_url:
+        return env_url
+    xdg = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    db_path = Path(xdg) / "naming-engine" / "naming.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    return f"sqlite:///{db_path}"
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _as_utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
+class StorageAdapter:
+    """Unified relational storage adapter for SQLite and Postgres."""
+
+    def __init__(self, db_url: str | None = None, schema: str | None = None) -> None:
+        self.db_url = db_url or default_db_url()
+        parsed = make_url(self.db_url)
+        self.dialect = parsed.get_backend_name()
+        self.schema = (
+            schema or os.environ.get("NAMING_DB_SCHEMA") or "naming"
+            if self.dialect == "postgresql"
+            else None
+        )
+        connect_args: dict[str, Any] = {}
+        if self.dialect == "sqlite":
+            connect_args["check_same_thread"] = False
+            if parsed.database and parsed.database != ":memory:":
+                Path(parsed.database).parent.mkdir(parents=True, exist_ok=True)
+        self.engine: Engine = create_engine(self.db_url, connect_args=connect_args, future=True)
+        if self.schema:
+            self.engine = self.engine.execution_options(schema_translate_map={None: self.schema})
+
+    def init_db(self) -> None:
+        if self.schema:
+            with self.engine.begin() as conn:
+                conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{self.schema}"'))
+        metadata.create_all(self.engine)
+
+    def create_project(
+        self,
+        slug: str,
+        domain_profile: str,
+        brief: dict[str, Any],
+        *,
+        status: str = "active",
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self.engine.begin() as conn:
+            existing = (
+                conn.execute(select(projects).where(projects.c.slug == slug)).mappings().first()
+            )
+            if existing:
+                conn.execute(
+                    update(projects)
+                    .where(projects.c.id == existing["id"])
+                    .values(domain_profile=domain_profile, brief_json=brief, status=status)
+                )
+                return {
+                    **dict(existing),
+                    "domain_profile": domain_profile,
+                    "brief_json": brief,
+                    "status": status,
+                }
+            project_id = str(uuid.uuid4())
+            row = {
+                "id": project_id,
+                "slug": slug,
+                "domain_profile": domain_profile,
+                "brief_json": brief,
+                "status": status,
+                "created_at": now,
+            }
+            conn.execute(insert(projects).values(**row))
+            return row
+
+    def get_project(self, slug: str) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(select(projects).where(projects.c.slug == slug)).mappings().first()
+            return dict(row) if row else None
+
+    def list_projects(self) -> list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            rows = (
+                conn.execute(select(projects).order_by(projects.c.created_at.asc()))
+                .mappings()
+                .all()
+            )
+            return [dict(r) for r in rows]
+
+    def create_generation_run(
+        self,
+        project_id: str,
+        generators: list[str],
+        config: dict[str, Any],
+        raw_count: int,
+        filtered_count: int,
+    ) -> str:
+        run_id = str(uuid.uuid4())
+        with self.engine.begin() as conn:
+            conn.execute(
+                insert(generation_runs).values(
+                    id=run_id,
+                    project_id=project_id,
+                    generators_json=generators,
+                    config_json=config,
+                    raw_count=raw_count,
+                    filtered_count=filtered_count,
+                    created_at=_utc_now(),
+                )
+            )
+        return run_id
+
+    def upsert_candidates(
+        self,
+        project_id: str,
+        seeds: list[tuple[CandidateSeed, float | None]],
+        *,
+        run_id: str | None = None,
+        stage_status: str = "filtered",
+    ) -> int:
+        if not seeds:
+            return 0
+        now = _utc_now()
+        inserted = 0
+        with self.engine.begin() as conn:
+            existing_rows = (
+                conn.execute(
+                    select(candidates.c.normalized_name).where(
+                        candidates.c.project_id == project_id
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            existing = set(existing_rows)
+            to_insert: list[dict[str, Any]] = []
+            for seed, phonetic_score in seeds:
+                norm = seed.normalized_name
+                if norm in existing:
+                    continue
+                existing.add(norm)
+                to_insert.append(
+                    {
+                        "id": str(uuid.uuid4()),
+                        "project_id": project_id,
+                        "run_id": run_id,
+                        "name": seed.name,
+                        "normalized_name": norm,
+                        "generator_name": seed.generator_name,
+                        "generation_meta": seed.generation_meta,
+                        "stage_status": stage_status,
+                        "phonetic_score": phonetic_score,
+                        "created_at": now,
+                    }
+                )
+            if to_insert:
+                conn.execute(insert(candidates), to_insert)
+                inserted = len(to_insert)
+        return inserted
+
+    def list_candidates(
+        self,
+        project_id: str,
+        *,
+        stage_statuses: list[str] | None = None,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        stmt = select(candidates).where(candidates.c.project_id == project_id)
+        if stage_statuses:
+            stmt = stmt.where(candidates.c.stage_status.in_(stage_statuses))
+        stmt = stmt.order_by(
+            candidates.c.phonetic_score.desc().nullslast(),
+            candidates.c.normalized_name.asc(),
+        )
+        if limit is not None:
+            stmt = stmt.limit(limit)
+        with self.engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings().all()]
+
+    def get_candidate_by_name(self, project_id: str, name: str) -> dict[str, Any] | None:
+        norm = name.strip().lower()
+        with self.engine.connect() as conn:
+            row = (
+                conn.execute(
+                    select(candidates).where(
+                        and_(
+                            candidates.c.project_id == project_id,
+                            candidates.c.normalized_name == norm,
+                        )
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            return dict(row) if row else None
+
+    def update_candidate_status(self, candidate_id: str, stage_status: str) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                update(candidates)
+                .where(candidates.c.id == candidate_id)
+                .values(stage_status=stage_status)
+            )
+
+    def get_cached_collisions(
+        self,
+        normalized_names: list[str],
+        surfaces: list[str],
+        *,
+        now: datetime | None = None,
+    ) -> dict[tuple[str, str], CollisionResult]:
+        if not normalized_names or not surfaces:
+            return {}
+        cutoff = now or _utc_now()
+        found: dict[tuple[str, str], CollisionResult] = {}
+        with self.engine.connect() as conn:
+            for offset in range(0, len(normalized_names), 400):
+                batch = normalized_names[offset : offset + 400]
+                rows = (
+                    conn.execute(
+                        select(collision_cache).where(
+                            and_(
+                                collision_cache.c.normalized_name.in_(batch),
+                                collision_cache.c.surface.in_(surfaces),
+                            )
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                for row in rows:
+                    expires = _as_utc(row["expires_at"])
+                    if expires <= cutoff:
+                        continue
+                    key = (row["normalized_name"], row["surface"])
+                    found[key] = CollisionResult(
+                        normalized_name=row["normalized_name"],
+                        surface=row["surface"],
+                        status=row["status"],
+                        evidence=dict(row["evidence_json"] or {}),
+                        from_cache=True,
+                        checked_at=_as_utc(row["checked_at"]),
+                        expires_at=expires,
+                    )
+        return found
+
+    def put_cached_collisions(self, results: list[CollisionResult]) -> None:
+        if not results:
+            return
+        with self.engine.begin() as conn:
+            for res in results:
+                if res.checked_at is None or res.expires_at is None:
+                    continue
+                conn.execute(
+                    delete(collision_cache).where(
+                        and_(
+                            collision_cache.c.normalized_name == res.normalized_name,
+                            collision_cache.c.surface == res.surface,
+                        )
+                    )
+                )
+                conn.execute(
+                    insert(collision_cache).values(
+                        normalized_name=res.normalized_name,
+                        surface=res.surface,
+                        status=res.status,
+                        evidence_json=res.evidence,
+                        checked_at=res.checked_at,
+                        expires_at=res.expires_at,
+                    )
+                )
+
+    def add_taste_rule(
+        self,
+        polarity: str,
+        rule_type: str,
+        pattern_or_text: str,
+        *,
+        scope: str = "global",
+        project_id: str | None = None,
+    ) -> TasteRule:
+        rule_id = str(uuid.uuid4())
+        with self.engine.begin() as conn:
+            existing = (
+                conn.execute(
+                    select(taste_rules).where(
+                        and_(
+                            taste_rules.c.scope == scope,
+                            taste_rules.c.project_id == project_id,
+                            taste_rules.c.polarity == polarity,
+                            taste_rules.c.rule_type == rule_type,
+                            taste_rules.c.pattern_or_text == pattern_or_text,
+                        )
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if existing:
+                return TasteRule(**dict(existing))
+            conn.execute(
+                insert(taste_rules).values(
+                    id=rule_id,
+                    project_id=project_id,
+                    scope=scope,
+                    polarity=polarity,
+                    rule_type=rule_type,
+                    pattern_or_text=pattern_or_text,
+                )
+            )
+        return TasteRule(
+            id=rule_id,
+            project_id=project_id,
+            scope=scope,
+            polarity=polarity,
+            rule_type=rule_type,
+            pattern_or_text=pattern_or_text,
+        )
+
+    def get_taste_rules(self, project_id: str | None = None) -> list[TasteRule]:
+        with self.engine.connect() as conn:
+            if project_id:
+                stmt = select(taste_rules).where(
+                    (taste_rules.c.scope == "global") | (taste_rules.c.project_id == project_id)
+                )
+            else:
+                stmt = select(taste_rules).where(taste_rules.c.scope == "global")
+            rows = conn.execute(stmt).mappings().all()
+            return [TasteRule(**dict(r)) for r in rows]
+
+    def record_review(
+        self,
+        project_id: str,
+        name: str,
+        verdict: str,
+        *,
+        reason_tags: list[str] | None = None,
+        feedback_note: str = "",
+        batch_id: str | None = None,
+    ) -> dict[str, Any]:
+        if verdict not in REVIEW_VERDICTS:
+            raise ValueError(f"Invalid verdict {verdict!r}; expected one of {REVIEW_VERDICTS}")
+        cand = self.get_candidate_by_name(project_id, name)
+        if cand is None:
+            self.upsert_candidates(
+                project_id,
+                [(CandidateSeed(name=name, generator_name="manual_review"), None)],
+                stage_status="reviewed",
+            )
+            cand = self.get_candidate_by_name(project_id, name)
+            assert cand is not None
+        review_id = str(uuid.uuid4())
+        now = _utc_now()
+        row = {
+            "id": review_id,
+            "candidate_id": cand["id"],
+            "verdict": verdict,
+            "reason_tags": list(reason_tags or []),
+            "feedback_note": feedback_note,
+            "batch_id": batch_id,
+            "reviewed_at": now,
+        }
+        with self.engine.begin() as conn:
+            conn.execute(insert(human_reviews).values(**row))
+            if cand["stage_status"] not in ("verified_clean", "verified_soft"):
+                conn.execute(
+                    update(candidates)
+                    .where(candidates.c.id == cand["id"])
+                    .values(stage_status=f"reviewed:{verdict}")
+                )
+        return {**row, "name": cand["name"], "normalized_name": cand["normalized_name"]}
+
+    def get_reviewed_names(
+        self, project_id: str, *, verdicts: tuple[str, ...] | None = None
+    ) -> set[str]:
+        stmt = (
+            select(candidates.c.normalized_name)
+            .join(human_reviews, human_reviews.c.candidate_id == candidates.c.id)
+            .where(candidates.c.project_id == project_id)
+        )
+        if verdicts:
+            stmt = stmt.where(human_reviews.c.verdict.in_(verdicts))
+        with self.engine.connect() as conn:
+            return set(conn.execute(stmt).scalars().all())
+
+    def list_reviews(self, project_id: str) -> list[dict[str, Any]]:
+        stmt = (
+            select(
+                human_reviews.c.id,
+                human_reviews.c.candidate_id,
+                candidates.c.name,
+                candidates.c.normalized_name,
+                human_reviews.c.verdict,
+                human_reviews.c.reason_tags,
+                human_reviews.c.feedback_note,
+                human_reviews.c.batch_id,
+                human_reviews.c.reviewed_at,
+            )
+            .join(candidates, human_reviews.c.candidate_id == candidates.c.id)
+            .where(candidates.c.project_id == project_id)
+            .order_by(human_reviews.c.reviewed_at.desc())
+        )
+        with self.engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings().all()]
+
+    def record_evaluation(
+        self,
+        candidate_id: str,
+        model_id: str,
+        composite_score: float,
+        rubric_scores: dict[str, Any],
+        rationale: str,
+    ) -> str:
+        eval_id = str(uuid.uuid4())
+        with self.engine.begin() as conn:
+            conn.execute(
+                insert(agent_evaluations).values(
+                    id=eval_id,
+                    candidate_id=candidate_id,
+                    model_id=model_id,
+                    composite_score=composite_score,
+                    rubric_scores=rubric_scores,
+                    rationale=rationale,
+                    evaluated_at=_utc_now(),
+                )
+            )
+        return eval_id
+
+    def get_survivors(
+        self,
+        project_id: str,
+        *,
+        limit: int = 50,
+        include_skipped: bool = False,
+    ) -> list[dict[str, Any]]:
+        excluded_verdicts = (
+            ("rejected", "locked")
+            if include_skipped
+            else (
+                "rejected",
+                "batch_skipped",
+                "locked",
+            )
+        )
+        excluded = self.get_reviewed_names(project_id, verdicts=excluded_verdicts)
+        cands = self.list_candidates(project_id, stage_statuses=["verified_clean", "verified_soft"])
+        kept = [c for c in cands if c["normalized_name"] not in excluded]
+        kept.sort(
+            key=lambda c: (
+                0 if c["stage_status"] == "verified_clean" else 1,
+                -(c["phonetic_score"] or 0.0),
+                len(c["normalized_name"]),
+                c["normalized_name"],
+            )
+        )
+        selected = kept[:limit]
+        norms = [c["normalized_name"] for c in selected]
+        collisions_by_name: dict[str, dict[str, Any]] = {}
+        if norms:
+            with self.engine.connect() as conn:
+                rows = (
+                    conn.execute(
+                        select(collision_cache).where(collision_cache.c.normalized_name.in_(norms))
+                    )
+                    .mappings()
+                    .all()
+                )
+                for row in rows:
+                    collisions_by_name.setdefault(row["normalized_name"], {})[row["surface"]] = {
+                        "status": row["status"],
+                        "evidence": row["evidence_json"],
+                    }
+        for c in selected:
+            c["collisions"] = collisions_by_name.get(c["normalized_name"], {})
+        return selected
+
+    def project_counts(self, project_id: str) -> dict[str, int]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                select(candidates.c.stage_status, func.count())
+                .where(candidates.c.project_id == project_id)
+                .group_by(candidates.c.stage_status)
+            ).all()
+        return {str(status): int(count) for status, count in rows}

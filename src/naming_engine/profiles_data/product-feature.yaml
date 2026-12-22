@@ -1,0 +1,31 @@
+name: product-feature
+description: Internal or customer-facing product feature names (lightweight verification).
+
+prefilter:
+  min_length: 3
+  max_length: 14
+  min_syllables: 1
+  max_syllables: 3
+  normal_spelling_only: true
+  exclude_posix_binaries: false
+  min_vowel_ratio: 0.20
+  max_consonant_cluster: 3
+  banned_prefixes: []
+  banned_suffixes: []
+
+generators:
+  default:
+    - datamuse_expander
+    - wordnet_walker
+    - phonetic_synth
+
+verification:
+  retry_base_delay: 0.5
+  github_taken_min_stars: 500
+  github_soft_min_stars: 50
+  ttl_days:
+    github: 14
+  tiers:
+    - name: ecosystem_check
+      surfaces: ["github"]
+      fail_statuses: ["taken"]
