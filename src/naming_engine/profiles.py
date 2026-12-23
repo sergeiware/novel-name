@@ -63,3 +63,27 @@ def load_profile(
         verification=dict(raw.get("verification") or {}),
         scoring=dict(raw.get("scoring") or {}),
     )
+
+
+RIFF_OPERATIONS_FILE = Path(__file__).resolve().parent / "riff_operations.yaml"
+
+RANKING_CHECKS = (
+    "Name the ordinary version of the name for this brief in a few words, "
+    "then say what the candidate changes.",
+    "Could this name fit any other project by swapping the nouns? "
+    "If so, tie it to something particular to this brief.",
+    "Never invent a history, a meaning or evidence for a name.",
+)
+
+
+def load_riff_operations() -> dict[str, Any]:
+    return yaml.safe_load(RIFF_OPERATIONS_FILE.read_text(encoding="utf-8"))
+
+
+def ranking_lens() -> dict[str, Any]:
+    data = load_riff_operations()
+    return {
+        "source": data["source"]["notice"],
+        "checks": list(RANKING_CHECKS),
+        "operations": data["operations"],
+    }
