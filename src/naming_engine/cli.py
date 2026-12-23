@@ -15,7 +15,12 @@ from naming_engine.generators import list_generators, run_generators
 from naming_engine.mcp_server import run_stdio_server
 from naming_engine.models import REVIEW_VERDICTS
 from naming_engine.prefilter import prefilter_candidates
-from naming_engine.profiles import available_profiles, load_profile
+from naming_engine.profiles import (
+    available_profiles,
+    load_profile,
+    load_riff_operations,
+    ranking_lens,
+)
 from naming_engine.review_doc import (
     import_review_markdown,
     import_transcript_text,
@@ -77,6 +82,15 @@ def cmd_profiles() -> None:
     """List built-in declarative domain profiles."""
     for name in available_profiles():
         typer.echo(name)
+
+
+@app.command("operations")
+def cmd_operations() -> None:
+    """List the named operations to ask a model for when seeding names."""
+    data = load_riff_operations()
+    typer.echo(data["source"]["notice"])
+    for op in data["operations"]:
+        typer.echo(f"{op['word']}: {op['ask']}")
 
 
 @app.command("taste-rule")
@@ -414,6 +428,7 @@ def cmd_export(
                 if r["verdict"] == "rejected"
             ][:40],
         },
+        "ranking_lens": ranking_lens(),
         "survivors": [
             {
                 "name": s["name"],
@@ -436,7 +451,6 @@ def cmd_export(
         typer.echo(f"Exported {len(survivors)} survivors to {output}")
     else:
         typer.echo(text)
-
 
 
 @app.command("import-review")
@@ -475,6 +489,7 @@ def cmd_import_transcript(
         proj_id = proj["id"]
     summary = import_transcript_text(store, proj_id, file.read_text(encoding="utf-8"))
     typer.echo(json.dumps(summary, indent=2))
+
 
 @app.command("plugins")
 def cmd_plugins() -> None:
