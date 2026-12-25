@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
-from naming_engine.generators.phonetic_synth import cmu_entries, syllable_count
-from naming_engine.models import CandidateSeed, TasteRule
+from naming_engine.generators.phonetic_synth import syllable_count
+from naming_engine.lexicon import base_forms, cmu_entries, compound_parts, is_inflected, lemmas
+from naming_engine.models import CandidateSeed, Ranking, TasteRule
 from naming_engine.profiles import DomainProfile
+from naming_engine.ranking import rank, ranking_settings, relevance_of
+from naming_engine.relevance import clean_seeds, related_words
+from naming_engine.tone import DEFAULT_MIN_VALENCE, tone_problem
 
 POSIX_BINARIES: frozenset[str] = frozenset(
     {
@@ -291,6 +295,7 @@ def phonetic_quality_score(word: str, suite_anchors: set[str] | None = None) -> 
 class PrefilterOutcome:
     kept: list[tuple[CandidateSeed, float]]
     dropped: dict[str, int]
+    rankings: dict[str, Ranking] = field(default_factory=dict)
 
 
 def _matches_exclude_rule(norm: str, rule: TasteRule) -> bool:
@@ -309,6 +314,11 @@ def _matches_exclude_rule(norm: str, rule: TasteRule) -> bool:
     return False
 
 
+def _normal_word(word: str) -> bool:
+    """A word people both write and say. CMUdict alone also lists thousands of surnames."""
+    return word in cmu_entries() and (word in lemmas() or bool(base_forms(word)))
+
+
 def prefilter_candidates(
     seeds: list[CandidateSeed],
     profile: DomainProfile,
@@ -316,11 +326,15 @@ def prefilter_candidates(
     excluded_history: set[str] | None = None,
     taste_rules: list[TasteRule] | None = None,
     suite_anchors: set[str] | None = None,
-    brief_overrides: dict[str, Any] | None = None,
+    brief: dict[str, Any] | None = None,
 ) -> PrefilterOutcome:
-    pf = {**profile.prefilter, **(brief_overrides or {})}
+    brief = brief or {}
+    pf = {**profile.prefilter, **(brief.get("prefilter_overrides") or {})}
     min_len = int(pf.get("min_length", 3))
     max_len = int(pf.get("max_length", 12))
+    max_compound_len = max(max_len, int(pf.get("compound_max_length", max_len)))
+    drop_inflected = bool(pf.get("drop_inflected", True))
+    min_valence = float(pf.get("min_valence", DEFAULT_MIN_VALENCE))
     min_syl = int(pf.get("min_syllables", 1))
     max_syl = int(pf.get("max_syllables", 4))
     ascii_slug = bool(pf.get("ascii_slug_only", True))
@@ -335,7 +349,10 @@ def prefilter_candidates(
     history = {h.strip().lower() for h in (excluded_history or set())}
     anchors = {a.strip().lower() for a in (suite_anchors or set())}
     exclude_rules = [r for r in (taste_rules or []) if r.polarity == "exclude"]
-    dictionary = cmu_entries() if normal_only else {}
+    settings = ranking_settings(profile.ranking)
+    seed_words = clean_seeds(brief.get("seeds"))
+    ties = related_words(brief)
+    rankings: dict[str, Ranking] = {}
 
     kept: list[tuple[CandidateSeed, float]] = []
     dropped: dict[str, int] = {}
@@ -353,7 +370,11 @@ def prefilter_candidates(
         if norm in history:
             drop("history")
             continue
-        if len(norm) < min_len or len(norm) > max_len:
+        if norm in seed_words and not settings["include_seeds"]:
+            drop("seed")
+            continue
+        parts = compound_parts(norm)
+        if len(norm) < min_len or len(norm) > (max_compound_len if parts else max_len):
             drop("length")
             continue
         if ascii_slug and not ASCII_SLUG_RE.match(norm):
@@ -371,8 +392,23 @@ def prefilter_candidates(
         if any(_matches_exclude_rule(norm, r) for r in exclude_rules):
             drop("taste_rule")
             continue
-        if normal_only and "-" not in norm and norm not in dictionary:
+        if normal_only and "-" not in norm and not _normal_word(norm) and not parts:
             drop("non_dictionary_spelling")
+            continue
+        if drop_inflected and is_inflected(norm):
+            drop("inflected")
+            continue
+        problem = tone_problem(norm, min_valence)
+        if problem:
+            drop(problem)
+            continue
+        relevance = relevance_of(seed, ties) if seed_words else None
+        if (
+            relevance is not None
+            and relevance < settings["min_relevance"]
+            and not settings["keep_unrelated"]
+        ):
+            drop("unrelated")
             continue
         syls = estimate_syllables(norm)
         if syls < min_syl or syls > max_syl:
@@ -380,14 +416,21 @@ def prefilter_candidates(
             continue
         alpha_only = re.sub(r"[^a-z]", "", norm)
         if alpha_only:
+            # Consonants that meet where a compound joins, as in "barnstorm", are easy to say.
             cluster = max(
-                (len(m.group(0)) for m in CONSONANT_RUN_RE.finditer(alpha_only)), default=0
+                (
+                    len(m.group(0))
+                    for piece in parts or (alpha_only,)
+                    for m in CONSONANT_RUN_RE.finditer(piece)
+                ),
+                default=0,
             )
             if cluster > max_cluster:
                 drop("consonant_cluster")
                 continue
             v_ratio = sum(1 for ch in alpha_only if ch in "aeiouy") / len(alpha_only)
-            if v_ratio < min_vowel_ratio:
+            # Real words such as "spring" are easy to say with one vowel.
+            if v_ratio < min_vowel_ratio and not _normal_word(norm):
                 drop("vowel_ratio")
                 continue
         if (
@@ -400,6 +443,7 @@ def prefilter_candidates(
 
         score = phonetic_quality_score(norm, anchors)
         kept.append((seed, score))
+        rankings[norm] = rank(norm, score, relevance, settings)
 
-    kept.sort(key=lambda item: (-item[1], len(item[0].normalized_name), item[0].normalized_name))
-    return PrefilterOutcome(kept=kept, dropped=dropped)
+    kept.sort(key=lambda item: (-rankings[item[0].normalized_name].score, item[0].normalized_name))
+    return PrefilterOutcome(kept=kept, dropped=dropped, rankings=rankings)

@@ -10,11 +10,12 @@ from typing import Any, Protocol
 
 import httpx
 
+from naming_engine import __version__
 from naming_engine.models import CollisionResult
 from naming_engine.profiles import DomainProfile
 from naming_engine.storage.adapter import StorageAdapter
 
-DEFAULT_USER_AGENT = "novel-name/0.2.0 (+https://github.com/sergeiware/novel-name)"
+DEFAULT_USER_AGENT = f"novel-name/{__version__} (+https://github.com/sergeiware/novel-name)"
 
 
 class TokenBucket:

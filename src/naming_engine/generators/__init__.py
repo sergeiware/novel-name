@@ -11,6 +11,10 @@ from naming_engine.profiles import DomainProfile
 
 
 class GeneratorPlugin(Protocol):
+    """Yields candidates. A generator with its own evidence that a name fits the seeds puts a
+    0 to 1 "relevance" in generation_meta; other names are judged on their WordNet ties.
+    """
+
     name: str
 
     def generate(
@@ -31,6 +35,7 @@ def register_generator(plugin: GeneratorPlugin) -> None:
 
 def list_generators() -> dict[str, GeneratorPlugin]:
     from naming_engine.generators.combinatorial_permuter import CombinatorialPermuter
+    from naming_engine.generators.compound_miner import CompoundMiner
     from naming_engine.generators.datamuse_expander import DatamuseExpander
     from naming_engine.generators.phonetic_synth import PhoneticSynth
     from naming_engine.generators.wikipedia_miner import WikipediaDomainMiner
@@ -39,6 +44,7 @@ def list_generators() -> dict[str, GeneratorPlugin]:
 
     registry: dict[str, GeneratorPlugin] = {
         "wordnet_walker": WordNetWalker(),
+        "compound_miner": CompoundMiner(),
         "phonetic_synth": PhoneticSynth(),
         "combinatorial_permuter": CombinatorialPermuter(),
         "datamuse_expander": DatamuseExpander(),

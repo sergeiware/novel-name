@@ -7,6 +7,7 @@ import string
 from collections.abc import Iterator
 from typing import Any
 
+from naming_engine.lexicon import lemmas
 from naming_engine.models import CandidateSeed
 from naming_engine.profiles import DomainProfile
 
@@ -70,7 +71,7 @@ class CombinatorialPermuter:
                 yield CandidateSeed(
                     name=expanded,
                     generator_name=self.name,
-                    generation_meta={"mode": "wildcard", "pattern": pattern},
+                    generation_meta={"mode": "wildcard", "pattern": pattern, "relevance": 0.3},
                 )
                 if produced >= budget:
                     return
@@ -84,7 +85,12 @@ class CombinatorialPermuter:
                     yield CandidateSeed(
                         name=word,
                         generator_name=self.name,
-                        generation_meta={"mode": "prefix", "prefix": pre, "root": root},
+                        generation_meta={
+                            "mode": "prefix",
+                            "prefix": pre,
+                            "root": root,
+                            "relevance": 0.5,
+                        },
                     )
                     if produced >= budget:
                         return
@@ -96,7 +102,12 @@ class CombinatorialPermuter:
                     yield CandidateSeed(
                         name=word,
                         generator_name=self.name,
-                        generation_meta={"mode": "suffix", "root": root, "suffix": suf},
+                        generation_meta={
+                            "mode": "suffix",
+                            "root": root,
+                            "suffix": suf,
+                            "relevance": 0.5,
+                        },
                     )
                     if produced >= budget:
                         return
@@ -110,7 +121,13 @@ class CombinatorialPermuter:
                 yield CandidateSeed(
                     name=blended,
                     generator_name=self.name,
-                    generation_meta={"mode": "blend", "left": left, "right": right},
+                    generation_meta={
+                        "mode": "blend",
+                        "left": left,
+                        "right": right,
+                        # A blend that happens to spell a real word means that word instead.
+                        "relevance": 0.0 if blended in lemmas() else 0.4,
+                    },
                 )
                 if produced >= budget:
                     return

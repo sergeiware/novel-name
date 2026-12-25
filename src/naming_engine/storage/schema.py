@@ -9,6 +9,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Index,
+    Integer,
     MetaData,
     Table,
     Text,
@@ -54,6 +55,28 @@ candidates = Table(
     Column("phonetic_score", Float, nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
     UniqueConstraint("project_id", "normalized_name", name="uq_candidates_project_norm"),
+)
+
+candidate_rankings = Table(
+    "candidate_rankings",
+    metadata,
+    Column("candidate_id", Text, ForeignKey("candidates.id", ondelete="CASCADE"), primary_key=True),
+    Column("rank_score", Float, nullable=False),
+    Column("relevance", Float, nullable=True),
+    Column("length_fit", Float, nullable=False),
+)
+
+dictation_checks = Table(
+    "dictation_checks",
+    metadata,
+    Column("candidate_id", Text, ForeignKey("candidates.id", ondelete="CASCADE"), primary_key=True),
+    Column("status", Text, nullable=False),
+    Column("heard", Integer, nullable=False),
+    Column("total", Integer, nullable=False),
+    Column("pass_share", Float, nullable=False),
+    Column("engine", Text, nullable=False),
+    Column("misheard_json", JSON, nullable=False),
+    Column("checked_at", DateTime(timezone=True), nullable=False),
 )
 
 collision_cache = Table(

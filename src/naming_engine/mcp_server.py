@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import sys
 from typing import Any
 
-from naming_engine import __version__
-from naming_engine.generators import run_generators
-from naming_engine.prefilter import prefilter_candidates
-from naming_engine.profiles import load_profile
+from naming_engine import __version__, pipeline
 from naming_engine.storage.adapter import StorageAdapter
-from naming_engine.verifiers import AsyncVerificationRunner, classify_candidate_outcome
 
 TOOLS: list[dict[str, Any]] = [
     {
@@ -58,8 +53,28 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "naming_dictation",
+        "description": (
+            "Say names in ordinary sentences, transcribe them and record whether they come back. "
+            "Only a pass makes a name ready for human review; not_tested is never a pass."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string"},
+                "names": {"type": "array", "items": {"type": "string"}},
+                "limit": {"type": "integer"},
+                "recheck": {"type": "boolean"},
+            },
+            "required": ["project"],
+        },
+    },
+    {
         "name": "naming_get_survivors",
-        "description": "Return verified collision-free survivors for Stage 4/5 review.",
+        "description": (
+            "Return verified collision-free survivors. Show a person only those with "
+            "ready_for_review true."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -105,54 +120,29 @@ def _call_tool(storage: StorageAdapter, name: str, args: dict[str, Any]) -> dict
         return {"project": proj, "taste_rules": rules, "reviews": reviews}
 
     if name == "naming_generate":
-        proj = storage.get_project(args["project"])
-        if not proj:
-            raise ValueError(f"Project {args['project']!r} not found")
-        profile = load_profile(
-            proj["domain_profile"], overrides=proj["brief"].get("profile_overrides")
+        return pipeline.generate(
+            storage,
+            args["project"],
+            limit=int(args.get("limit") or 500),
+            generators=args.get("generators"),
         )
-        gen_names = args.get("generators") or profile.default_generators
-        limit = int(args.get("limit") or 500)
-        run_id = storage.create_generation_run(
-            proj["id"], {"generators": gen_names, "limit": limit}
-        )
-        seeds = run_generators(gen_names, proj["brief"], profile, limit=limit)
-        rules = storage.get_taste_rules(proj["id"])
-        excluded = storage.get_excluded_names(proj["id"])
-        kept, dropped = prefilter_candidates(seeds, profile, rules, excluded)
-        inserted = storage.insert_candidates(proj["id"], run_id, kept)
-        return {
-            "project": proj["slug"],
-            "run_id": run_id,
-            "raw": len(seeds),
-            "filtered": len(kept),
-            "inserted": inserted,
-            "dropped": dropped,
-        }
 
     if name == "naming_verify":
-        proj = storage.get_project(args["project"])
-        if not proj:
-            raise ValueError(f"Project {args['project']!r} not found")
-        profile = load_profile(
-            proj["domain_profile"], overrides=proj["brief"].get("profile_overrides")
+        return pipeline.verify(
+            storage,
+            args["project"],
+            limit=int(args.get("limit") or 100),
+            surfaces=args.get("surfaces"),
         )
-        limit = int(args.get("limit") or 100)
-        cands = storage.list_candidates(proj["id"], stage_statuses=["filtered"], limit=limit)
-        if not cands:
-            return {"project": proj["slug"], "checked": 0, "outcomes": {}}
-        runner = AsyncVerificationRunner(storage, profile)
-        ver_res = asyncio.run(
-            runner.verify_names(
-                [c["normalized_name"] for c in cands], surfaces_override=args.get("surfaces")
-            )
+
+    if name == "naming_dictation":
+        return pipeline.dictation(
+            storage,
+            args["project"],
+            names=args.get("names"),
+            limit=int(args.get("limit") or 10),
+            recheck=bool(args.get("recheck", False)),
         )
-        counts: dict[str, int] = {}
-        for c in cands:
-            outcome = classify_candidate_outcome(ver_res.get(c["normalized_name"], {}))
-            storage.update_candidate_status(c["id"], outcome)
-            counts[outcome] = counts.get(outcome, 0) + 1
-        return {"project": proj["slug"], "checked": len(cands), "outcomes": counts}
 
     if name == "naming_get_survivors":
         proj = storage.get_project(args["project"])

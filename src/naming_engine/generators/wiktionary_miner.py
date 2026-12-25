@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 
+from naming_engine import __version__
 from naming_engine.models import CandidateSeed
 from naming_engine.profiles import DomainProfile
 
@@ -33,7 +34,7 @@ class WiktionaryEtymologyMiner:
             return
         seen: set[str] = set()
         emitted = 0
-        headers = {"User-Agent": "novel-name/0.2.0 (+https://github.com/sergeiware/novel-name)"}
+        headers = {"User-Agent": f"novel-name/{__version__} (+https://github.com/sergeiware/novel-name)"}
         try:
             with httpx.Client(timeout=self.timeout, headers=headers) as client:
                 for seed in seeds[:8]:
@@ -69,6 +70,7 @@ class WiktionaryEtymologyMiner:
                                 "domain": "etymology",
                                 "seed": seed,
                                 "meaning": snippet,
+                                "relevance": 0.25,
                             },
                         )
                         emitted += 1

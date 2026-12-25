@@ -19,6 +19,8 @@ class DomainProfile:
     prefilter: dict[str, Any] = field(default_factory=dict)
     verification: dict[str, Any] = field(default_factory=dict)
     scoring: dict[str, Any] = field(default_factory=dict)
+    ranking: dict[str, Any] = field(default_factory=dict)
+    dictation: dict[str, Any] = field(default_factory=dict)
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -62,6 +64,8 @@ def load_profile(
         prefilter=dict(raw.get("prefilter") or {}),
         verification=dict(raw.get("verification") or {}),
         scoring=dict(raw.get("scoring") or {}),
+        ranking=dict(raw.get("ranking") or {}),
+        dictation=dict(raw.get("dictation") or {}),
     )
 
 

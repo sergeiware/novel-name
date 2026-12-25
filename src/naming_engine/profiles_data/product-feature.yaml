@@ -14,10 +14,10 @@ prefilter:
   banned_suffixes: []
 
 generators:
-  default:
-    - datamuse_expander
-    - wordnet_walker
-    - phonetic_synth
+  - datamuse_expander
+  - wordnet_walker
+  - compound_miner
+  - phonetic_synth
 
 verification:
   retry_base_delay: 0.5
