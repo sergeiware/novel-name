@@ -28,6 +28,13 @@ class CandidateSeed:
 
 
 @dataclass(frozen=True)
+class Ranking:
+    score: float
+    relevance: float | None
+    length_fit: float
+
+
+@dataclass(frozen=True)
 class CollisionResult:
     normalized_name: str
     surface: str

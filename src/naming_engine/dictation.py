@@ -1,0 +1,258 @@
+"""Dictation stage: say a name in ordinary sentences and see whether speech-to-text gets it."""
+
+from __future__ import annotations
+
+import io
+import re
+import wave
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass, field
+from importlib.metadata import entry_points
+from pathlib import Path
+from typing import Any, Protocol
+
+from naming_engine.storage.adapter import data_dir
+
+INSTALL_HINT = 'install the extra: pip install "novel-name[dictation]"'
+WHISPER_RATE = 16000
+
+DICTATION_DEFAULTS: dict[str, Any] = {
+    "speaker": "piper",
+    "transcriber": "faster_whisper",
+    "voices": ["en_US-ljspeech-medium", "en_US-joe-medium"],
+    "models": ["base.en", "small.en"],
+    # Share of the readings that must come back as the name.
+    "pass_share": 0.9,
+    "sentences": [
+        "Open the {} repo and run the tests.",
+        "I think {} should handle that.",
+        "Can you check whether {} is still running?",
+        "Move this module into {} and then commit it.",
+        "We need to restart {} on the server.",
+    ],
+}
+
+
+class EngineUnavailableError(RuntimeError):
+    """The speaker or transcriber cannot run on this machine."""
+
+
+@dataclass(frozen=True)
+class Audio:
+    """Mono samples as a float32 numpy array between -1 and 1."""
+
+    samples: Any
+    rate: int
+
+
+class Speaker(Protocol):
+    name: str
+
+    def speak(self, text: str, voice: str) -> Audio: ...
+
+
+class Transcriber(Protocol):
+    name: str
+
+    def transcribe(self, audio: Audio, model: str) -> str: ...
+
+
+@dataclass(frozen=True)
+class DictationResult:
+    name: str
+    status: str  # passed, failed or not_tested
+    heard: int = 0
+    total: int = 0
+    pass_share: float = 0.0
+    engine: str = ""
+    misheard: list[dict[str, str]] = field(default_factory=list)
+    reason: str = ""
+
+    @property
+    def share(self) -> float | None:
+        return round(self.heard / self.total, 4) if self.total else None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {**asdict(self), "share": self.share}
+
+
+class PiperSpeaker:
+    """Local speech from Piper. Voices download once into the data directory."""
+
+    name = "piper"
+
+    def __init__(self) -> None:
+        self._voices: dict[str, Any] = {}
+
+    def _voice(self, voice: str) -> Any:
+        if voice in self._voices:
+            return self._voices[voice]
+        try:
+            from piper_tts import PiperVoice
+            from piper_tts.download_voices import download_voice
+        except ImportError as exc:
+            raise EngineUnavailableError(f"piper-tts is not installed; {INSTALL_HINT}") from exc
+        folder = data_dir() / "voices"
+        folder.mkdir(parents=True, exist_ok=True)
+        model = folder / f"{voice}.onnx"
+        try:
+            if not (model.is_file() and Path(f"{model}.json").is_file()):
+                download_voice(voice, folder)
+            self._voices[voice] = PiperVoice.load(str(model))
+        except Exception as exc:
+            raise EngineUnavailableError(f"cannot load the Piper voice {voice}: {exc}") from exc
+        return self._voices[voice]
+
+    def speak(self, text: str, voice: str) -> Audio:
+        loaded = self._voice(voice)
+        import numpy as np
+
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as out:
+            loaded.synthesize_wav(text, out)
+        buffer.seek(0)
+        with wave.open(buffer, "rb") as wav:
+            rate = wav.getframerate()
+            pcm = np.frombuffer(wav.readframes(wav.getnframes()), np.int16)
+        return Audio((pcm / 32768.0).astype(np.float32), rate)
+
+
+class FasterWhisperTranscriber:
+    """Local transcription from faster-whisper. Models download once into its own cache."""
+
+    name = "faster_whisper"
+
+    def __init__(self) -> None:
+        self._models: dict[str, Any] = {}
+
+    def _model(self, model: str) -> Any:
+        if model in self._models:
+            return self._models[model]
+        try:
+            from faster_whisper import WhisperModel
+        except ImportError as exc:
+            raise EngineUnavailableError(
+                f"faster-whisper is not installed; {INSTALL_HINT}"
+            ) from exc
+        try:
+            self._models[model] = WhisperModel(
+                model, device="cpu", compute_type="int8", cpu_threads=4
+            )
+        except Exception as exc:
+            raise EngineUnavailableError(f"cannot load the Whisper model {model}: {exc}") from exc
+        return self._models[model]
+
+    def transcribe(self, audio: Audio, model: str) -> str:
+        # An array skips faster-whisper's file decoding, which fails on recent PyAV releases.
+        segments, _ = self._model(model).transcribe(_resample(audio), language="en", beam_size=1)
+        return "".join(segment.text for segment in segments).strip()
+
+
+def _resample(audio: Audio) -> Any:
+    import numpy as np
+
+    length = len(audio.samples)
+    if audio.rate == WHISPER_RATE or not length:
+        return audio.samples
+    wanted = int(length * WHISPER_RATE / audio.rate)
+    spectrum = np.fft.rfft(audio.samples)[: wanted // 2 + 1]
+    return (np.fft.irfft(spectrum, wanted) * wanted / length).astype(np.float32)
+
+
+_CUSTOM_SPEAKERS: dict[str, Speaker] = {}
+_CUSTOM_TRANSCRIBERS: dict[str, Transcriber] = {}
+
+
+def register_speaker(plugin: Speaker) -> None:
+    _CUSTOM_SPEAKERS[plugin.name] = plugin
+
+
+def register_transcriber(plugin: Transcriber) -> None:
+    _CUSTOM_TRANSCRIBERS[plugin.name] = plugin
+
+
+def _find(kind: str, wanted: str, builtin: type, custom: dict[str, Any]) -> Any:
+    if wanted in custom:
+        return custom[wanted]
+    for ep in entry_points(group=f"naming_engine.{kind}s", name=wanted):
+        loaded = ep.load()
+        return loaded() if isinstance(loaded, type) else loaded
+    if wanted == builtin.name:
+        return builtin()
+    raise ValueError(f"Unknown dictation {kind}: {wanted!r}")
+
+
+def dictation_settings(profile_dictation: dict[str, Any]) -> dict[str, Any]:
+    settings = {**DICTATION_DEFAULTS, **profile_dictation}
+    for key in ("voices", "models"):
+        if len(set(settings[key])) < 2:
+            raise ValueError(f"dictation.{key} needs at least two entries")
+    if not settings["sentences"] or not all("{}" in s for s in settings["sentences"]):
+        raise ValueError("dictation.sentences needs sentences that each contain {}")
+    if not 0 < float(settings["pass_share"]) <= 1:
+        raise ValueError("dictation.pass_share must be above 0 and at most 1")
+    return settings
+
+
+def count_name(name: str, text: str) -> int:
+    """Count the name in the text as whole words, ignoring case, spaces and hyphens.
+
+    Matching whole words keeps "then no" from counting as "enno", and "keels" as "keel".
+    """
+    target = re.sub(r"[^a-z0-9]", "", name.lower())
+    # Whisper sometimes writes "the keel repo" as "the KeelRepo".
+    spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)
+    words = re.findall(r"[a-z0-9]+", spaced.lower())
+    found = 0
+    for start in range(len(words)):
+        joined = ""
+        for word in words[start:]:
+            joined += word
+            if not target.startswith(joined):
+                break
+            if joined == target:
+                found += 1
+                break
+    return found
+
+
+def _check_name(
+    name: str, settings: dict[str, Any], speaker: Speaker, transcriber: Transcriber
+) -> DictationResult:
+    heard = total = 0
+    misheard: list[dict[str, str]] = []
+    for sentence in settings["sentences"]:
+        said = sentence.replace("{}", name.replace("-", " "))
+        for voice in settings["voices"]:
+            audio = speaker.speak(said, voice)
+            for model in settings["models"]:
+                text = transcriber.transcribe(audio, model)
+                total += 1
+                # A name like "run" is also in the sentence, so every use must come back.
+                if count_name(name, text) >= count_name(name, said):
+                    heard += 1
+                else:
+                    misheard.append({"voice": voice, "model": model, "said": said, "heard": text})
+    share = float(settings["pass_share"])
+    return DictationResult(
+        name=name,
+        status="passed" if heard / total >= share else "failed",
+        heard=heard,
+        total=total,
+        pass_share=share,
+        engine=f"{speaker.name}+{transcriber.name}",
+        misheard=misheard,
+    )
+
+
+def check_names(names: list[str], settings: dict[str, Any]) -> Iterator[DictationResult]:
+    """Yield one result per name. Names are not_tested when the engines cannot run here."""
+    speaker = _find("speaker", settings["speaker"], PiperSpeaker, _CUSTOM_SPEAKERS)
+    transcriber = _find(
+        "transcriber", settings["transcriber"], FasterWhisperTranscriber, _CUSTOM_TRANSCRIBERS
+    )
+    for name in names:
+        try:
+            yield _check_name(name, settings, speaker, transcriber)
+        except EngineUnavailableError as exc:
+            yield DictationResult(name=name, status="not_tested", reason=str(exc))

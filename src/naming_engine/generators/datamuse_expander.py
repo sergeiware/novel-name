@@ -51,7 +51,7 @@ class DatamuseExpander:
                             rows = resp.json() or []
                         except Exception:
                             continue
-                        for row in rows:
+                        for rank, row in enumerate(rows):
                             raw = str(row.get("word") or "").strip().lower()
                             if not raw or not raw.isalpha() or not raw.isascii():
                                 continue
@@ -66,6 +66,7 @@ class DatamuseExpander:
                                     "seed": seed,
                                     "relation": rel,
                                     "score": row.get("score"),
+                                    "relevance": round(0.8 - 0.6 * rank / len(rows), 3),
                                 },
                             )
                             if produced >= budget:

@@ -4,6 +4,7 @@ generators:
   - wikipedia_miner
   - wiktionary_miner
   - wordnet_walker
+  - compound_miner
   - datamuse_expander
   - phonetic_synth
   - combinatorial_permuter

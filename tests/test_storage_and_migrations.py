@@ -33,6 +33,8 @@ def test_alembic_upgrade_creates_all_tables(tmp_path: Path, monkeypatch) -> None
         "agent_evaluations",
         "human_reviews",
         "taste_rules",
+        "candidate_rankings",
+        "dictation_checks",
     }.issubset(tables)
 
 

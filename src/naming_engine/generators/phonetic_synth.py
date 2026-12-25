@@ -3,40 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from functools import lru_cache
 from typing import Any
 
-import cmudict
-
+from naming_engine.lexicon import cmu_entries, lemmas
 from naming_engine.models import CandidateSeed
 from naming_engine.profiles import DomainProfile
+from naming_engine.relevance import clean_seeds, related_words
 
 CRISP_ONSETS = ("b", "c", "d", "f", "g", "k", "l", "m", "n", "p", "r", "s", "t", "v", "w", "z")
 VOWELS = ("a", "e", "i", "o", "u")
 CRISP_CODAS = ("k", "l", "m", "n", "p", "r", "s", "t", "d", "g")
-
-
-@lru_cache(maxsize=1)
-def cmu_entries() -> dict[str, list[list[str]]]:
-    return cmudict.dict()
-
-
-@lru_cache(maxsize=1)
-def common_english_words() -> set[str]:
-    """Lowercase common lemmas from WordNet, excluding capitalized proper nouns."""
-    try:
-        import wn
-
-        if not wn.lexicons():
-            return set()
-        words: set[str] = set()
-        for word in wn.words():
-            lemma = word.lemma()
-            if lemma.islower() and lemma.isalpha() and lemma.isascii():
-                words.add(lemma)
-        return words
-    except Exception:
-        return set()
 
 
 def syllable_count(phones: list[str]) -> int:
@@ -67,17 +43,17 @@ class PhoneticSynth:
         exclude_proper = bool(brief.get("exclude_proper_nouns", True))
         allow_coinages = bool(brief.get("allow_coinages", not pf.get("normal_spelling_only", True)))
 
-        entries = cmu_entries()
-        common = common_english_words() if exclude_proper else set()
-        seed_chars = {
-            ch for s in (brief.get("seeds") or []) for ch in str(s).lower() if ch.isalpha()
-        }
+        seeds = clean_seeds(brief.get("seeds"))
+        ties = related_words(brief)
+        common = lemmas() if exclude_proper else frozenset()
 
-        scored_words: list[tuple[int, str, int, str]] = []
-        for word, prons in entries.items():
+        scored_words: list[tuple[float, int, str, int, str]] = []
+        for word, prons in cmu_entries().items():
             if not word.isalpha() or not word.isascii():
                 continue
             if common and word not in common:
+                continue
+            if seeds and word not in ties:
                 continue
             wlen = len(word)
             if wlen < min_len or wlen > max_len:
@@ -89,14 +65,14 @@ class PhoneticSynth:
             stress = stress_pattern(phones)
             if target_stress and stress != target_stress:
                 continue
-            overlap = sum(1 for ch in set(word) if ch in seed_chars)
+            relevance = ties[word].score if seeds else 0.0
             punch = 2 if word[0] in CRISP_ONSETS else 0
             brevity = max(0, 6 - wlen)
-            scored_words.append((-(overlap + punch + brevity), word, syls, stress))
+            scored_words.append((-relevance, -(punch + brevity), word, syls, stress))
 
         scored_words.sort()
         produced = 0
-        for _, word, syls, stress in scored_words:
+        for _, _, word, syls, stress in scored_words:
             if produced >= budget:
                 return
             produced += 1

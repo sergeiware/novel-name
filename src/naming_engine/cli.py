@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import typer
 import yaml
 
-from naming_engine.generators import list_generators, run_generators
+from naming_engine import pipeline
+from naming_engine.generators import list_generators
+from naming_engine.lexicon import WordNetUnavailableError
 from naming_engine.mcp_server import run_stdio_server
 from naming_engine.models import REVIEW_VERDICTS
-from naming_engine.prefilter import prefilter_candidates
 from naming_engine.profiles import (
     available_profiles,
     load_profile,
@@ -22,16 +23,13 @@ from naming_engine.profiles import (
     ranking_lens,
 )
 from naming_engine.review_doc import (
+    dictation_label,
     import_review_markdown,
     import_transcript_text,
     render_review_markdown,
 )
 from naming_engine.storage.adapter import StorageAdapter
-from naming_engine.verifiers import (
-    AsyncVerificationRunner,
-    classify_candidate_outcome,
-    list_verifiers,
-)
+from naming_engine.verifiers import list_verifiers
 
 app = typer.Typer(
     name="novel-name",
@@ -45,6 +43,15 @@ def _storage(db: str | None, schema: str | None = None) -> StorageAdapter:
     adapter = StorageAdapter(db_url=db, schema=resolved_schema or None)
     adapter.init_db()
     return adapter
+
+
+def _run(stage: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Run a pipeline stage, turning an expected failure into a message and exit code 1."""
+    try:
+        return stage()
+    except (ValueError, WordNetUnavailableError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
 
 
 @app.command("init")
@@ -142,56 +149,11 @@ def cmd_generate(
     db: str | None = typer.Option(None, "--db", help="Database URL."),
 ) -> None:
     """Run Stage 1 programmatic generators and Stage 2 deterministic pre-filtering."""
-    store = _storage(db)
-    proj = store.get_project(project)
-    if not proj:
-        typer.echo(f"Unknown project: {project}", err=True)
-        raise typer.Exit(code=1)
-    brief = dict(proj["brief_json"] or {})
-    profile = load_profile(proj["domain_profile"], overrides=brief.get("profile_overrides"))
-    gen_list = (
-        [g.strip() for g in generators.split(",") if g.strip()]
-        if generators
-        else list(profile.generators)
+    names = [g.strip() for g in generators.split(",") if g.strip()]
+    payload = _run(
+        lambda: pipeline.generate(_storage(db), project, limit=limit, generators=names or None)
     )
-
-    raw_seeds = run_generators(gen_list, brief, profile, limit=limit)
-    rules = store.get_taste_rules(proj["id"])
-    excluded_history = store.get_reviewed_names(
-        proj["id"], verdicts=("rejected", "batch_skipped", "locked")
-    )
-    suite_anchors = {
-        r.pattern_or_text.lower()
-        for r in rules
-        if r.rule_type == "anchor" and r.polarity == "prefer"
-    }
-    outcome = prefilter_candidates(
-        raw_seeds,
-        profile,
-        excluded_history=excluded_history,
-        taste_rules=rules,
-        suite_anchors=suite_anchors,
-        brief_overrides=brief.get("prefilter_overrides"),
-    )
-    run_id = store.create_generation_run(
-        proj["id"], gen_list, {"limit": limit}, len(raw_seeds), len(outcome.kept)
-    )
-    inserted = store.upsert_candidates(
-        proj["id"], outcome.kept, run_id=run_id, stage_status="filtered"
-    )
-    typer.echo(
-        json.dumps(
-            {
-                "project": project,
-                "run_id": run_id,
-                "raw": len(raw_seeds),
-                "filtered": len(outcome.kept),
-                "inserted": inserted,
-                "dropped": outcome.dropped,
-            },
-            indent=2,
-        )
-    )
+    typer.echo(json.dumps(payload, indent=2))
 
 
 @app.command("verify")
@@ -203,35 +165,33 @@ def cmd_verify(
     db: str | None = typer.Option(None, "--db", help="Database URL."),
 ) -> None:
     """Run Stage 3 async collision verification with global TTL caching."""
-    store = _storage(db)
-    proj = store.get_project(project)
-    if not proj:
-        typer.echo(f"Unknown project: {project}", err=True)
-        raise typer.Exit(code=1)
-    brief = dict(proj["brief_json"] or {})
-    profile = load_profile(proj["domain_profile"], overrides=brief.get("profile_overrides"))
-    pending = store.list_candidates(
-        proj["id"], stage_statuses=["filtered", "verification_incomplete"], limit=limit
-    )
-    names = [c["normalized_name"] for c in pending]
-    surface_list = [s.strip() for s in surfaces.split(",") if s.strip()] or None
-
-    runner = AsyncVerificationRunner(store, profile)
-    results = asyncio.run(
-        runner.verify_names(names, surfaces_override=surface_list, skip_cache=skip_cache)
-    )
-    counts: dict[str, int] = {}
-    for cand in pending:
-        norm = cand["normalized_name"]
-        status = classify_candidate_outcome(results.get(norm, {}))
-        store.update_candidate_status(cand["id"], status)
-        counts[status] = counts.get(status, 0) + 1
-    typer.echo(
-        json.dumps(
-            {"project": project, "checked": len(pending), "outcomes": counts},
-            indent=2,
+    names = [s.strip() for s in surfaces.split(",") if s.strip()]
+    payload = _run(
+        lambda: pipeline.verify(
+            _storage(db), project, limit=limit, surfaces=names or None, skip_cache=skip_cache
         )
     )
+    typer.echo(json.dumps(payload, indent=2))
+
+
+@app.command("dictation")
+def cmd_dictation(
+    project: str = typer.Option(..., "--project", "-p", help="Project slug."),
+    name: list[str] = typer.Option([], "--name", help="Name to check (repeatable)."),
+    limit: int = typer.Option(10, "--limit", "-n", help="Max untested survivors to check."),
+    recheck: bool = typer.Option(False, "--recheck", help="Also repeat names already checked."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+) -> None:
+    """Say names in ordinary sentences and check that speech-to-text writes them back.
+
+    Exits 1 when a name could not be tested, for example without the dictation extra.
+    """
+    payload = _run(
+        lambda: pipeline.dictation(_storage(db), project, names=name, limit=limit, recheck=recheck)
+    )
+    typer.echo(json.dumps(payload, indent=2))
+    if payload["outcomes"].get("not_tested"):
+        raise typer.Exit(code=1)
 
 
 @app.command("survivors")
@@ -254,7 +214,11 @@ def cmd_survivors(
             {
                 "name": r["name"],
                 "status": r["stage_status"],
+                "rank_score": r["rank_score"],
+                "relevance": r["relevance"],
                 "phonetic_score": r["phonetic_score"],
+                "dictation": r["dictation"],
+                "ready_for_review": r["ready_for_review"],
                 "generator": r["generator_name"],
                 "meta": r["generation_meta"],
                 "collisions": r["collisions"],
@@ -266,15 +230,15 @@ def cmd_survivors(
     if not rows:
         typer.echo(f"No verified survivors for {project}.")
         return
-    typer.echo(f"{'NAME':<14} {'STATUS':<15} {'SCORE':>6} {'GEN':<22} SURFACES")
+    typer.echo(f"{'NAME':<14} {'STATUS':<15} {'RANK':>6} {'DICTATION':<16} {'GEN':<22} SURFACES")
     for r in rows:
         surfaces = ", ".join(
             f"{s}={info['status']}" for s, info in sorted((r.get("collisions") or {}).items())
         )
-        score = f"{r['phonetic_score']:.2f}" if r.get("phonetic_score") is not None else "  -"
+        score = f"{r['rank_score']:.2f}" if r["rank_score"] is not None else "-"
         typer.echo(
             f"{r['name']:<14} {r['stage_status']:<15} {score:>6} "
-            f"{r['generator_name']:<22} {surfaces}"
+            f"{dictation_label(r['dictation']):<16} {r['generator_name']:<22} {surfaces}"
         )
 
 
@@ -389,7 +353,15 @@ def cmd_export(
     if not proj:
         typer.echo(f"Unknown project: {project}", err=True)
         raise typer.Exit(code=1)
-    survivors = store.get_survivors(proj["id"], limit=limit)
+    held_back = 0
+    if fmt == "review-md":
+        # People only see names that passed dictation.
+        every = store.get_survivors(proj["id"], limit=None)
+        ready = [s for s in every if s["ready_for_review"]]
+        held_back = len(every) - len(ready)
+        survivors = ready[:limit]
+    else:
+        survivors = store.get_survivors(proj["id"], limit=limit)
     rules = store.get_taste_rules(proj["id"])
     reviews = store.list_reviews(proj["id"])
     payload = {
@@ -433,7 +405,11 @@ def cmd_export(
             {
                 "name": s["name"],
                 "stage_status": s["stage_status"],
+                "rank_score": s["rank_score"],
+                "relevance": s["relevance"],
                 "phonetic_score": s["phonetic_score"],
+                "dictation": s["dictation"],
+                "ready_for_review": s["ready_for_review"],
                 "generator_name": s["generator_name"],
                 "generation_meta": s["generation_meta"],
                 "collisions": s["collisions"],
@@ -442,13 +418,14 @@ def cmd_export(
         ],
     }
     if fmt == "review-md":
-        text = render_review_markdown(proj, survivors, rules, reviews)
+        text = render_review_markdown(proj, survivors, rules, reviews, held_back=held_back)
     else:
         text = json.dumps(payload, indent=2, default=str)
     if output is not None:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(text, encoding="utf-8")
-        typer.echo(f"Exported {len(survivors)} survivors to {output}")
+        note = f" ({held_back} held back without a dictation pass)" if held_back else ""
+        typer.echo(f"Exported {len(survivors)} survivors to {output}{note}")
     else:
         typer.echo(text)
 

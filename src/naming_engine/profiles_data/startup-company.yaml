@@ -17,11 +17,11 @@ prefilter:
     - "hq"
 
 generators:
-  default:
-    - datamuse_expander
-    - wordnet_walker
-    - phonetic_synth
-    - combinatorial_permuter
+  - datamuse_expander
+  - wordnet_walker
+  - compound_miner
+  - phonetic_synth
+  - combinatorial_permuter
 
 verification:
   retry_base_delay: 0.5
@@ -39,3 +39,6 @@ verification:
     - name: secondary_surfaces
       surfaces: ["domain_ai", "domain_io", "github"]
       fail_statuses: ["taken"]
+
+ranking:
+  keep_unrelated: true

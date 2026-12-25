@@ -12,8 +12,13 @@ from naming_engine.storage.adapter import StorageAdapter
 _VERDICT_SET = frozenset(REVIEW_VERDICTS)
 _HEADER = (
     "| Name | Meaning / Connection | Domain | PyPI | npm | Brew "
-    "| GitHub (graded) | Verdict | Feedback |"
+    "| GitHub (graded) | Dictation | Verdict | Feedback |"
 )
+
+
+def dictation_label(result: dict[str, Any]) -> str:
+    status = result["status"].replace("_", " ")
+    return f"{status} {result['heard']}/{result['total']}" if "total" in result else status
 
 
 def _format_github_cell(info: dict[str, Any] | None) -> str:
@@ -39,6 +44,8 @@ def render_review_markdown(
     survivors: list[dict[str, Any]],
     rules: list[Any],
     reviews: list[dict[str, Any]],
+    *,
+    held_back: int = 0,
 ) -> str:
     today = datetime.now(UTC).strftime("%Y-%m-%d")
     slug = project["slug"]
@@ -55,6 +62,14 @@ def render_review_markdown(
     ]
     if desc:
         lines.extend([f"**Brief:** {desc}", ""])
+    if held_back:
+        lines.extend(
+            [
+                f"{held_back} more survivors have not passed the dictation check. "
+                f"Run `novel-name dictation -p {slug}` to test the untested ones.",
+                "",
+            ]
+        )
     if rules:
         lines.append("## Active Taste Rules")
         for r in rules[:20]:
@@ -67,13 +82,19 @@ def render_review_markdown(
             "## Candidates",
             "",
             _HEADER,
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| " + " | ".join(["---"] * 10) + " |",
         ]
     )
     for row in survivors:
         name = row["name"]
         meta = row.get("generation_meta") or {}
-        raw_meaning = meta.get("meaning") or meta.get("title") or row.get("generator_name") or ""
+        raw_meaning = (
+            meta.get("meaning")
+            or meta.get("definition")
+            or meta.get("title")
+            or row.get("generator_name")
+            or ""
+        )
         meaning = str(raw_meaning).replace("|", "/")[:90]
         raw_domain = meta.get("domain") or meta.get("source") or row.get("generator_name") or ""
         domain = str(raw_domain).replace("|", "/")[:30]
@@ -85,7 +106,8 @@ def render_review_markdown(
         existing = review_by_name.get(name.lower())
         verdict = existing["verdict"] if existing else ""
         feedback = str(existing.get("feedback_note") or "").replace("|", "/") if existing else ""
-        cells = [f"`{name}`", meaning, domain, pypi, npm, brew, gh, verdict, feedback]
+        spoken = dictation_label(row["dictation"])
+        cells = [f"`{name}`", meaning, domain, pypi, npm, brew, gh, spoken, verdict, feedback]
         lines.append("| " + " | ".join(cells) + " |")
     lines.append("")
     return "\n".join(lines)
@@ -94,6 +116,7 @@ def render_review_markdown(
 def parse_review_markdown(text: str) -> list[dict[str, str]]:
     """Parse Verdict + Feedback rows from a Naming Review Doc Markdown table."""
     parsed: list[dict[str, str]] = []
+    verdict_at = 7
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line.startswith("|") or not line.endswith("|"):
@@ -102,10 +125,14 @@ def parse_review_markdown(text: str) -> list[dict[str, str]]:
         if len(cells) < 9:
             continue
         first = cells[0].strip("` ").lower()
+        if first == "name" and "Verdict" in cells:
+            verdict_at = cells.index("Verdict")
+        if len(cells) < verdict_at + 2:
+            continue
         if not first or first in ("name", "---") or set(first) <= {"-", ":"}:
             continue
-        verdict = cells[7].strip("` ").lower()
-        feedback = cells[8].strip()
+        verdict = cells[verdict_at].strip("` ").lower()
+        feedback = cells[verdict_at + 1].strip()
         if verdict in _VERDICT_SET:
             parsed.append({"name": first, "verdict": verdict, "feedback_note": feedback})
     return parsed
@@ -132,9 +159,7 @@ def import_review_markdown(
     return count
 
 
-_REJECTED_LINE_RE = re.compile(
-    r"(?:rejected|hard no|avoid|disliked)\s*[:\-]\s*(.+)", re.IGNORECASE
-)
+_REJECTED_LINE_RE = re.compile(r"(?:rejected|hard no|avoid|disliked)\s*[:\-]\s*(.+)", re.IGNORECASE)
 _LOCKED_LINE_RE = re.compile(
     r"(?:locked|decided|chosen)\s*[:\-]\s*`?([a-z][a-z0-9-]{1,24})`?", re.IGNORECASE
 )

@@ -14,11 +14,11 @@ prefilter:
   banned_suffixes: []
 
 generators:
-  default:
-    - datamuse_expander
-    - wordnet_walker
-    - phonetic_synth
-    - combinatorial_permuter
+  - datamuse_expander
+  - wordnet_walker
+  - compound_miner
+  - phonetic_synth
+  - combinatorial_permuter
 
 verification:
   retry_base_delay: 0.5
@@ -28,3 +28,7 @@ verification:
     - name: domain_check
       surfaces: ["domain_com"]
       fail_statuses: ["taken"]
+
+ranking:
+  preferred_length: 9
+  keep_unrelated: true

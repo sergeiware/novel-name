@@ -6,16 +6,36 @@ import os
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Engine, and_, create_engine, delete, func, insert, select, text, update
+from sqlalchemy import (
+    Connection,
+    Engine,
+    and_,
+    bindparam,
+    create_engine,
+    delete,
+    func,
+    insert,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.engine import make_url
 
-from naming_engine.models import REVIEW_VERDICTS, CandidateSeed, CollisionResult, TasteRule
+from naming_engine.models import (
+    REVIEW_VERDICTS,
+    CandidateSeed,
+    CollisionResult,
+    Ranking,
+    TasteRule,
+)
 from naming_engine.storage.schema import (
     agent_evaluations,
+    candidate_rankings,
     candidates,
     collision_cache,
+    dictation_checks,
     generation_runs,
     human_reviews,
     metadata,
@@ -23,13 +43,22 @@ from naming_engine.storage.schema import (
     taste_rules,
 )
 
+if TYPE_CHECKING:
+    from naming_engine.dictation import DictationResult
+
+NOT_TESTED = {"status": "not_tested"}
+
+
+def data_dir() -> Path:
+    xdg = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(xdg) / "naming-engine"
+
 
 def default_db_url() -> str:
     env_url = os.environ.get("NAMING_DB_URL")
     if env_url:
         return env_url
-    xdg = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    db_path = Path(xdg) / "naming-engine" / "naming.db"
+    db_path = data_dir() / "naming.db"
     db_path.parent.mkdir(parents=True, exist_ok=True)
     return f"sqlite:///{db_path}"
 
@@ -150,7 +179,9 @@ class StorageAdapter:
         *,
         run_id: str | None = None,
         stage_status: str = "filtered",
+        rankings: dict[str, Ranking] | None = None,
     ) -> int:
+        """Add new names, and refresh the ranking of names that already exist."""
         if not seeds:
             return 0
         now = _utc_now()
@@ -189,7 +220,67 @@ class StorageAdapter:
             if to_insert:
                 conn.execute(insert(candidates), to_insert)
                 inserted = len(to_insert)
+            if rankings:
+                self._replace_rankings(conn, project_id, rankings)
         return inserted
+
+    def _replace_rankings(
+        self, conn: Connection, project_id: str, rankings: dict[str, Ranking]
+    ) -> None:
+        ids = conn.execute(
+            select(candidates.c.normalized_name, candidates.c.id).where(
+                candidates.c.project_id == project_id
+            )
+        ).all()
+        rows = [
+            {
+                "candidate_id": cand_id,
+                "rank_score": rankings[name].score,
+                "relevance": rankings[name].relevance,
+                "length_fit": rankings[name].length_fit,
+            }
+            for name, cand_id in ids
+            if name in rankings
+        ]
+        conn.execute(
+            delete(candidate_rankings).where(candidate_rankings.c.candidate_id == bindparam("cid")),
+            [{"cid": row["candidate_id"]} for row in rows],
+        )
+        conn.execute(insert(candidate_rankings), rows)
+
+    def record_dictation(self, candidate_id: str, result: DictationResult) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                delete(dictation_checks).where(dictation_checks.c.candidate_id == candidate_id)
+            )
+            conn.execute(
+                insert(dictation_checks).values(
+                    candidate_id=candidate_id,
+                    status=result.status,
+                    heard=result.heard,
+                    total=result.total,
+                    pass_share=result.pass_share,
+                    engine=result.engine,
+                    misheard_json=result.misheard,
+                    checked_at=_utc_now(),
+                )
+            )
+
+    def _dictation_by_candidate(self, candidate_ids: set[str]) -> dict[str, dict[str, Any]]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(select(dictation_checks)).mappings().all()
+        return {
+            row["candidate_id"]: {
+                "status": row["status"],
+                "heard": row["heard"],
+                "total": row["total"],
+                "pass_share": row["pass_share"],
+                "engine": row["engine"],
+                "misheard": row["misheard_json"],
+            }
+            for row in rows
+            if row["candidate_id"] in candidate_ids
+        }
 
     def list_candidates(
         self,
@@ -198,10 +289,20 @@ class StorageAdapter:
         stage_statuses: list[str] | None = None,
         limit: int | None = None,
     ) -> list[dict[str, Any]]:
-        stmt = select(candidates).where(candidates.c.project_id == project_id)
+        stmt = (
+            select(
+                candidates,
+                candidate_rankings.c.rank_score,
+                candidate_rankings.c.relevance,
+                candidate_rankings.c.length_fit,
+            )
+            .outerjoin(candidate_rankings, candidate_rankings.c.candidate_id == candidates.c.id)
+            .where(candidates.c.project_id == project_id)
+        )
         if stage_statuses:
             stmt = stmt.where(candidates.c.stage_status.in_(stage_statuses))
         stmt = stmt.order_by(
+            candidate_rankings.c.rank_score.desc().nullslast(),
             candidates.c.phonetic_score.desc().nullslast(),
             candidates.c.normalized_name.asc(),
         )
@@ -463,9 +564,11 @@ class StorageAdapter:
         self,
         project_id: str,
         *,
-        limit: int = 50,
+        limit: int | None = 50,
         include_skipped: bool = False,
+        include_soft: bool = True,
     ) -> list[dict[str, Any]]:
+        """Collision-free candidates, best first, each with its dictation result."""
         excluded_verdicts = (
             ("rejected", "locked")
             if include_skipped
@@ -476,16 +579,11 @@ class StorageAdapter:
             )
         )
         excluded = self.get_reviewed_names(project_id, verdicts=excluded_verdicts)
-        cands = self.list_candidates(project_id, stage_statuses=["verified_clean", "verified_soft"])
+        statuses = ["verified_clean", "verified_soft"] if include_soft else ["verified_clean"]
+        cands = self.list_candidates(project_id, stage_statuses=statuses)
         kept = [c for c in cands if c["normalized_name"] not in excluded]
-        kept.sort(
-            key=lambda c: (
-                0 if c["stage_status"] == "verified_clean" else 1,
-                -(c["phonetic_score"] or 0.0),
-                len(c["normalized_name"]),
-                c["normalized_name"],
-            )
-        )
+        # list_candidates already sorted by rank, and this sort keeps that order.
+        kept.sort(key=lambda c: c["stage_status"] != "verified_clean")
         selected = kept[:limit]
         norms = [c["normalized_name"] for c in selected]
         collisions_by_name: dict[str, dict[str, Any]] = {}
@@ -503,7 +601,10 @@ class StorageAdapter:
                         "status": row["status"],
                         "evidence": row["evidence_json"],
                     }
+        dictated = self._dictation_by_candidate({c["id"] for c in selected})
         for c in selected:
+            c["dictation"] = dictated.get(c["id"], dict(NOT_TESTED))
+            c["ready_for_review"] = c["dictation"]["status"] == "passed"
             c["collisions"] = collisions_by_name.get(c["normalized_name"], {})
         return selected
 

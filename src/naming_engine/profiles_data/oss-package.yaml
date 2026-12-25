@@ -2,11 +2,13 @@ name: oss-package
 description: Open-source repositories, CLIs, and software packages.
 generators:
   - wordnet_walker
+  - compound_miner
   - phonetic_synth
   - combinatorial_permuter
 prefilter:
   min_length: 3
   max_length: 8
+  compound_max_length: 12
   min_syllables: 1
   max_syllables: 3
   ascii_slug_only: true

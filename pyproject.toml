@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "novel-name"
-version = "0.2.0"
+version = "0.3.0"
 description = "Programmatic and agentic naming engine: zero-token bulk generation, async registry collision verification, and persistent taste memory."
 readme = "README.md"
 license = { text = "MIT" }
@@ -21,6 +21,12 @@ dependencies = [
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.2.0"]
+# piper-tts is GPL-3.0-or-later. It is installed only on request and never bundled.
+dictation = [
+    "faster-whisper>=1.2.1",
+    "numpy>=2.0",
+    "piper-tts>=1.9.2",
+]
 dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.25.0",
