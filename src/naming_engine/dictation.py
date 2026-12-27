@@ -5,12 +5,14 @@ from __future__ import annotations
 import io
 import re
 import wave
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any, Protocol
 
+from naming_engine.lexicon import cmu_entries
 from naming_engine.storage.adapter import data_dir
 
 INSTALL_HINT = 'install the extra: pip install "novel-name[dictation]"'
@@ -67,6 +69,8 @@ class DictationResult:
     engine: str = ""
     misheard: list[dict[str, str]] = field(default_factory=list)
     reason: str = ""
+    replacement_safe: bool = False
+    suggested_replacement: str | None = None
 
     @property
     def share(self) -> float | None:
@@ -216,11 +220,31 @@ def count_name(name: str, text: str) -> int:
     return found
 
 
+def _replacement_token(sentence: str, text: str) -> str | None:
+    """Extract one token when the words around the name were transcribed intact."""
+    if sentence.count("{}") != 1:
+        return None
+    before, after = sentence.lower().split("{}")
+    prefix = re.findall(r"[^\W_]+", before)
+    suffix = re.findall(r"[^\W_]+", after)
+    words = re.findall(r"[^\W_]+", text.lower())
+    if len(words) != len(prefix) + len(suffix) + 1:
+        return None
+    if words[: len(prefix)] != prefix or words[len(prefix) + 1 :] != suffix:
+        return None
+    token = words[len(prefix)]
+    # CMUdict is already bundled and includes both ordinary words and familiar names.
+    if len(token) >= 3 and token.isascii() and token.isalpha() and token not in cmu_entries():
+        return token
+    return None
+
+
 def _check_name(
     name: str, settings: dict[str, Any], speaker: Speaker, transcriber: Transcriber
 ) -> DictationResult:
     heard = total = 0
     misheard: list[dict[str, str]] = []
+    replacements: Counter[str] = Counter()
     for sentence in settings["sentences"]:
         said = sentence.replace("{}", name.replace("-", " "))
         for voice in settings["voices"]:
@@ -233,15 +257,25 @@ def _check_name(
                     heard += 1
                 else:
                     misheard.append({"voice": voice, "model": model, "said": said, "heard": text})
+                    if token := _replacement_token(sentence, text):
+                        replacements[token] += 1
     share = float(settings["pass_share"])
+    passed = heard / total >= share
+    replacement = (
+        next((token for token, count in replacements.items() if count * 10 >= total * 7), None)
+        if not passed
+        else None
+    )
     return DictationResult(
         name=name,
-        status="passed" if heard / total >= share else "failed",
+        status="passed" if passed else "failed",
         heard=heard,
         total=total,
         pass_share=share,
         engine=f"{speaker.name}+{transcriber.name}",
         misheard=misheard,
+        replacement_safe=replacement is not None,
+        suggested_replacement=replacement,
     )
 
 

@@ -31,6 +31,7 @@ from naming_engine.models import (
     Ranking,
     TasteRule,
 )
+from naming_engine.profiles import deep_merge
 from naming_engine.storage.schema import (
     agent_evaluations,
     candidate_rankings,
@@ -108,7 +109,7 @@ class StorageAdapter:
         self,
         slug: str,
         domain_profile: str,
-        brief: dict[str, Any],
+        brief: dict[str, Any] | None,
         *,
         status: str = "active",
     ) -> dict[str, Any]:
@@ -118,28 +119,43 @@ class StorageAdapter:
                 conn.execute(select(projects).where(projects.c.slug == slug)).mappings().first()
             )
             if existing:
+                changes: dict[str, Any] = {"domain_profile": domain_profile, "status": status}
+                if brief is not None:
+                    changes["brief_json"] = brief
                 conn.execute(
-                    update(projects)
-                    .where(projects.c.id == existing["id"])
-                    .values(domain_profile=domain_profile, brief_json=brief, status=status)
+                    update(projects).where(projects.c.id == existing["id"]).values(**changes)
                 )
-                return {
-                    **dict(existing),
-                    "domain_profile": domain_profile,
-                    "brief_json": brief,
-                    "status": status,
-                }
+                return {**existing, **changes}
             project_id = str(uuid.uuid4())
             row = {
                 "id": project_id,
                 "slug": slug,
                 "domain_profile": domain_profile,
-                "brief_json": brief,
+                "brief_json": brief if brief is not None else {},
                 "status": status,
                 "created_at": now,
             }
             conn.execute(insert(projects).values(**row))
             return row
+
+    def merge_project_brief(self, slug: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+        with self.engine.begin() as conn:
+            # Serialize read/merge/write even on SQLite, which has no SELECT FOR UPDATE.
+            if self.dialect == "sqlite":
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
+            row = (
+                conn.execute(select(projects).where(projects.c.slug == slug).with_for_update())
+                .mappings()
+                .first()
+            )
+            if row is None:
+                return None
+            brief = deep_merge(row["brief_json"], patch)
+            if brief != row["brief_json"]:
+                conn.execute(
+                    update(projects).where(projects.c.id == row["id"]).values(brief_json=brief)
+                )
+            return brief
 
     def get_project(self, slug: str) -> dict[str, Any] | None:
         with self.engine.connect() as conn:

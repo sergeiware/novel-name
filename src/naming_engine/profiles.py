@@ -23,11 +23,11 @@ class DomainProfile:
     dictation: dict[str, Any] = field(default_factory=dict)
 
 
-def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     merged = dict(base)
     for key, value in override.items():
         if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = _deep_merge(merged[key], value)
+            merged[key] = deep_merge(merged[key], value)
         else:
             merged[key] = value
     return merged
@@ -56,7 +56,7 @@ def load_profile(
     if not isinstance(raw, dict):
         raise ValueError(f"Profile {source} must contain a YAML mapping")
     if overrides:
-        raw = _deep_merge(raw, overrides)
+        raw = deep_merge(raw, overrides)
     return DomainProfile(
         name=str(raw.get("name") or source.stem),
         description=str(raw.get("description") or ""),

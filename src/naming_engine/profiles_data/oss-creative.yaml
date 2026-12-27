@@ -1,0 +1,41 @@
+name: oss-creative
+description: Creative coinages and metaphors for open-source backend packages and CLIs.
+generators:
+  - creative_riffer
+  - phonetic_synth
+  - combinatorial_permuter
+  - wikipedia_miner
+  - wiktionary_miner
+  - datamuse_expander
+  - wordnet_walker
+prefilter:
+  min_length: 4
+  max_length: 8
+  compound_max_length: 8
+  min_syllables: 1
+  max_syllables: 3
+  ascii_slug_only: true
+  normal_spelling_only: false
+  ban_posix_binaries: true
+  banned_prefixes: ["ai-"]
+  banned_suffixes: ["ify", "ly", "hq"]
+  max_consonant_cluster: 3
+  min_vowel_ratio: 0.22
+  min_suite_edit_distance: 2
+verification:
+  tiers:
+    - name: tier1_fast
+      surfaces: [homebrew, crates, pypi]
+      fail_statuses: [taken]
+    - name: tier2_search
+      surfaces: [github]
+      fail_statuses: [taken]
+  ttl_days:
+    crates: 14
+    pypi: 14
+    homebrew: 7
+    github: 7
+  github_taken_min_stars: 50
+  github_soft_min_stars: 5
+ranking:
+  keep_unrelated: true

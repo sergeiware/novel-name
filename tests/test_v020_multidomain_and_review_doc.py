@@ -62,13 +62,11 @@ def test_wikipedia_and_wiktionary_miners_emit_provenance() -> None:
     brief = {"seeds": ["fleet"], "domains": ["history"]}
     wiki_seeds = list(WikipediaDomainMiner().generate(brief, prof, budget=5))
     assert any(
-        s.name == "cybersyn" and s.generation_meta["source"] == "wikipedia"
-        for s in wiki_seeds
+        s.name == "cybersyn" and s.generation_meta["source"] == "wikipedia" for s in wiki_seeds
     )
     wikt_seeds = list(WiktionaryEtymologyMiner().generate({"seeds": ["sift"]}, prof, budget=5))
     assert any(
-        s.name == "winnow" and s.generation_meta["source"] == "wiktionary"
-        for s in wikt_seeds
+        s.name == "winnow" and s.generation_meta["source"] == "wiktionary" for s in wikt_seeds
     )
 
 

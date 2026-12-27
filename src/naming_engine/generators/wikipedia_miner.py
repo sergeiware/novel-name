@@ -57,9 +57,7 @@ class WikipediaDomainMiner:
     ) -> Iterator[CandidateSeed]:
         seeds = [str(s).strip() for s in (brief.get("seeds") or []) if str(s).strip()]
         domains = [
-            str(d).strip()
-            for d in (brief.get("domains") or DEFAULT_DOMAINS)
-            if str(d).strip()
+            str(d).strip() for d in (brief.get("domains") or DEFAULT_DOMAINS) if str(d).strip()
         ]
         queries: list[tuple[str, str]] = []
         for domain in domains[:6]:
@@ -71,7 +69,9 @@ class WikipediaDomainMiner:
 
         seen: set[str] = set()
         emitted = 0
-        headers = {"User-Agent": f"novel-name/{__version__} (+https://github.com/sergeiware/novel-name)"}
+        headers = {
+            "User-Agent": f"novel-name/{__version__} (+https://github.com/sergeiware/novel-name)"
+        }
         try:
             with httpx.Client(timeout=self.timeout, headers=headers) as client:
                 for domain, query in queries:
