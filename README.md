@@ -56,7 +56,7 @@ saved as preferred `anchor` taste rules block names within two edits. Inspect na
 opening a project:
 
 ```sh
-nn quality --name coral --name kanton --name tector --suite tecta
+nn quality --name coral --name kanton --name tector --suite tecton
 nn quality --name coral --name kanton --json
 ```
 

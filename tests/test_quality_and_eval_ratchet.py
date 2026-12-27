@@ -32,7 +32,7 @@ from naming_engine.profiles import load_profile
 )
 def test_quality_cli_flags_failure_modes(name, flag):
     result = CliRunner().invoke(
-        app, ["quality", "--name", name, "--suite", "other,Tecta", "--json"]
+        app, ["quality", "--name", name, "--suite", "other,Tecton", "--json"]
     )
     assert result.exit_code == 0, result.output
     (report,) = json.loads(result.output)
@@ -68,7 +68,7 @@ def test_quality_custom_lexicon_and_tone():
 def test_profile_quality_gate_applies_to_candidates_from_any_generator():
     names = ["kanton", "latice", "shopfloor", "tector", "coral", "vigil"]
     seeds = [CandidateSeed(name, "external") for name in names]
-    outcome = prefilter_candidates(seeds, load_profile("oss-creative"), suite_anchors={"tecta"})
+    outcome = prefilter_candidates(seeds, load_profile("oss-creative"), suite_anchors={"tecton"})
     assert {seed.name for seed, _ in outcome.kept} == {"coral", "vigil"}
     assert outcome.dropped == {
         "tacky_ck_swap": 1,
@@ -79,7 +79,7 @@ def test_profile_quality_gate_applies_to_candidates_from_any_generator():
     from naming_engine.quality import score_candidate_quality
 
     assert all(
-        score == score_candidate_quality(seed.name, suite_anchors=["tecta"]).overall
+        score == score_candidate_quality(seed.name, suite_anchors=["tecton"]).overall
         for seed, score in outcome.kept
     )
 
