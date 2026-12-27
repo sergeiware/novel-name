@@ -14,7 +14,7 @@ runner = CliRunner()
 
 
 def test_cli_help_identifies_novel_name() -> None:
-    result = runner.invoke(app, ["--help"])
+    result = runner.invoke(app, ["--help"], env={"NO_COLOR": "1", "TERM": "dumb"})
 
     assert result.exit_code == 0, result.output
     assert "Usage: nn " in result.output
