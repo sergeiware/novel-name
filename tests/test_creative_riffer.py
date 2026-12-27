@@ -157,7 +157,7 @@ class DemoTranscriber:
     def transcribe(self, audio: dictation.Audio, model: str) -> str:
         text = audio.samples
         for candidate, replacement in {
-            "enno": "no",
+            "onno": "no",
             "vorlan": "Zentavo",
             "splitto": "Zenta Vo",
             "varlan": "Zentavo" if model == "base.en" else "Zentiva",
@@ -199,7 +199,7 @@ def test_dictation_cli_suggests_only_consistent_distinctive_slot_replacements(
     use_demo_engines(monkeypatch)
     args = ("-p", "demo", "--db", storage.db_url)
     cli("init", *args)
-    names = ["enno", "vorlan", "varlan", "farlan", "darlan", "arlano", "splitto", "locket"]
+    names = ["onno", "vorlan", "varlan", "farlan", "darlan", "arlano", "splitto", "locket"]
     payload = json.loads(
         cli("dictation", *args, *(arg for name in names for arg in ("--name", name)))
     )
@@ -213,7 +213,7 @@ def test_dictation_cli_suggests_only_consistent_distinctive_slot_replacements(
     assert results["arlano"]["suggested_replacement"] == "zentavo"
     assert results["darlan"]["status"] == "passed"
     assert results["darlan"]["replacement_safe"] is False
-    for name in ["enno", "varlan", "farlan", "splitto"]:
+    for name in ["onno", "varlan", "farlan", "splitto"]:
         assert results[name]["status"] == "failed"
         assert results[name]["replacement_safe"] is False
         assert results[name].get("suggested_replacement") is None
