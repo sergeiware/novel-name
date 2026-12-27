@@ -11,7 +11,7 @@ from naming_engine.storage.adapter import StorageAdapter
 
 _VERDICT_SET = frozenset(REVIEW_VERDICTS)
 _HEADER = (
-    "| Name | Meaning / Connection | Domain | PyPI | npm | Brew "
+    "| Name | Meaning / Connection | Reasoning | Domain | PyPI | npm | Brew "
     "| GitHub (graded) | Dictation | Verdict | Feedback |"
 )
 
@@ -46,6 +46,7 @@ def render_review_markdown(
     reviews: list[dict[str, Any]],
     *,
     held_back: int = 0,
+    require_reasoning: bool = False,
 ) -> str:
     today = datetime.now(UTC).strftime("%Y-%m-%d")
     slug = project["slug"]
@@ -82,9 +83,10 @@ def render_review_markdown(
             "## Candidates",
             "",
             _HEADER,
-            "| " + " | ".join(["---"] * 10) + " |",
+            "| " + " | ".join(["---"] * 11) + " |",
         ]
     )
+    missing_reasoning = []
     for row in survivors:
         name = row["name"]
         meta = row.get("generation_meta") or {}
@@ -95,7 +97,14 @@ def render_review_markdown(
             or row.get("generator_name")
             or ""
         )
-        meaning = str(raw_meaning).replace("|", "/")[:90]
+        meaning = " ".join(str(raw_meaning).splitlines()).replace("|", "/")[:90]
+        reasoning = ""
+        for value in (row.get("evaluation_rationale"), meta.get("reasoning"), meta.get("meaning")):
+            if isinstance(value, str) and value.strip():
+                reasoning = " ".join(value.strip().splitlines()).replace("|", "/")
+                break
+        if not reasoning:
+            missing_reasoning.append(name)
         raw_domain = meta.get("domain") or meta.get("source") or row.get("generator_name") or ""
         domain = str(raw_domain).replace("|", "/")[:30]
         colls = row.get("collisions") or {}
@@ -107,8 +116,22 @@ def render_review_markdown(
         verdict = existing["verdict"] if existing else ""
         feedback = str(existing.get("feedback_note") or "").replace("|", "/") if existing else ""
         spoken = dictation_label(row["dictation"])
-        cells = [f"`{name}`", meaning, domain, pypi, npm, brew, gh, spoken, verdict, feedback]
+        cells = [
+            f"`{name}`",
+            meaning,
+            reasoning or "Missing reasoning",
+            domain,
+            pypi,
+            npm,
+            brew,
+            gh,
+            spoken,
+            verdict,
+            feedback,
+        ]
         lines.append("| " + " | ".join(cells) + " |")
+    if require_reasoning and missing_reasoning:
+        raise ValueError(f"missing-reasoning: {', '.join(missing_reasoning)}")
     lines.append("")
     return "\n".join(lines)
 

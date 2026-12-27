@@ -62,6 +62,13 @@ The extra installs Piper and faster-whisper. Both run locally on the CPU and are
 
 Without the extra, or if a voice or model cannot load, the result is `not_tested` and the command exits 1. Such a name is never `ready_for_review`. `ng survivors` and the JSON export show the state of every name; `ng export --format review-md` lists only names that passed and says how many it held back.
 
+The review document shows the latest recorded rationale, then the candidate's generated reasoning or meaning when available. Use `--require-reasoning` to make the export fail and list any candidates that still need a reason.
+
+```sh
+ng evaluate -p my-tool --name relay --model reviewer --score 0.9 --rationale "Suggests passing work between tools."
+ng export -p my-tool --format review-md --require-reasoning -o review.md
+```
+
 Set `voices`, `models`, `sentences`, `pass_share`, `speaker` and `transcriber` under `dictation` in a profile. At least two voices and two models are required. To use another engine, publish an entry point in the `naming_engine.speakers` or `naming_engine.transcribers` group, or call `register_speaker` or `register_transcriber` from `naming_engine.dictation`.
 
 `ng mcp` offers the same stage as the `naming_dictation` tool.

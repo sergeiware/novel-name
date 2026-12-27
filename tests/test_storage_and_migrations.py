@@ -4,13 +4,46 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import MagicMock
 
+import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import inspect
+from sqlalchemy import Connection, Engine, inspect
+from sqlalchemy.dialects import postgresql
 
 from naming_engine.models import CandidateSeed, CollisionResult
 from naming_engine.storage.adapter import StorageAdapter
+
+
+@pytest.mark.parametrize("schema_exists", [True, False])
+def test_init_db_only_creates_a_missing_postgres_schema(monkeypatch, schema_exists: bool) -> None:
+    # Exercise the adapter directly to check DDL at the PostgreSQL boundary without a server.
+    engine = MagicMock(spec=Engine)
+    engine.execution_options.return_value = engine
+    conn = MagicMock(spec=Connection)
+    engine.begin.return_value.__enter__.return_value = conn
+    conn.execute.return_value.scalar.return_value = 1 if schema_exists else None
+    monkeypatch.setattr("naming_engine.storage.adapter.create_engine", lambda *a, **kw: engine)
+    create_all = MagicMock()
+    monkeypatch.setattr("naming_engine.storage.adapter.metadata.create_all", create_all)
+
+    store = StorageAdapter("postgresql://localhost/names", schema='review"team')
+    store.init_db()
+
+    lookup, *ddl = conn.execute.call_args_list
+    assert str(lookup.args[0]) == (
+        "SELECT 1 FROM information_schema.schemata WHERE schema_name = :schema"
+    )
+    assert lookup.args[1] == {"schema": 'review"team'}
+    if schema_exists:
+        assert ddl == []
+    else:
+        (create_schema,) = ddl
+        assert str(create_schema.args[0].compile(dialect=postgresql.dialect())).strip() == (
+            'CREATE SCHEMA IF NOT EXISTS "review""team"'
+        )
+    create_all.assert_called_once_with(store.engine)
 
 
 def test_alembic_upgrade_creates_all_tables(tmp_path: Path, monkeypatch) -> None:

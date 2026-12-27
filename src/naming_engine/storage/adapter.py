@@ -22,6 +22,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.engine import make_url
+from sqlalchemy.schema import CreateSchema
 
 from naming_engine.models import (
     REVIEW_VERDICTS,
@@ -95,7 +96,12 @@ class StorageAdapter:
     def init_db(self) -> None:
         if self.schema:
             with self.engine.begin() as conn:
-                conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{self.schema}"'))
+                exists = conn.execute(
+                    text("SELECT 1 FROM information_schema.schemata WHERE schema_name = :schema"),
+                    {"schema": self.schema},
+                ).scalar()
+                if exists is None:
+                    conn.execute(CreateSchema(self.schema, if_not_exists=True))
         metadata.create_all(self.engine)
 
     def create_project(
@@ -545,6 +551,9 @@ class StorageAdapter:
         rubric_scores: dict[str, Any],
         rationale: str,
     ) -> str:
+        rationale = rationale.strip()
+        if not rationale:
+            raise ValueError("Rationale must not be blank.")
         eval_id = str(uuid.uuid4())
         with self.engine.begin() as conn:
             conn.execute(
@@ -559,6 +568,22 @@ class StorageAdapter:
                 )
             )
         return eval_id
+
+    def get_candidate_rationales(self, candidate_ids: list[str]) -> dict[str, str]:
+        """Return the latest nonblank evaluation rationale for each requested candidate."""
+        if not candidate_ids:
+            return {}
+        stmt = (
+            select(agent_evaluations.c.candidate_id, agent_evaluations.c.rationale)
+            .where(agent_evaluations.c.candidate_id.in_(candidate_ids))
+            .order_by(agent_evaluations.c.evaluated_at.desc(), agent_evaluations.c.id.desc())
+        )
+        rationales: dict[str, str] = {}
+        with self.engine.connect() as conn:
+            for candidate_id, rationale in conn.execute(stmt):
+                if rationale.strip():
+                    rationales.setdefault(candidate_id, rationale)
+        return rationales
 
     def get_survivors(
         self,
