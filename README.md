@@ -27,6 +27,17 @@ ng export --project my-tool --output survivors.json
 
 The first `generate` downloads Open English WordNet (`oewn:2024`), which the ranking needs. If that fails, the command stops and prints the download command.
 
+### Creative names for backend packages and CLIs
+
+```bash
+ng init -p my-tool --profile oss-creative
+ng generate -p my-tool --frame-file frame.yaml
+```
+
+The `oss-creative` profile accepts four- to eight-character coinages and checks Homebrew, crates.io, PyPI, and GitHub. A frame file is a YAML or JSON mapping saved into the project's brief. Set `mechanism` to the job the tool does and `roots` or `anchors` to words worth riffing on. The optional `domains` mapping replaces the built-in lexicon. Use `max_per_domain` to cap each domain and `banned_surface_domains` or `banned_words` to exclude sources.
+
+For a batch with generated reasoning on every candidate, add `--generators creative_riffer`. After verification and dictation, use `ng export -p my-tool --format review-md --require-reasoning`.
+
 ## Ranking
 
 A name's rank combines three scores from 0 to 1. Set them under `ranking` in a profile, or per project under `profile_overrides` in the brief file.
@@ -37,7 +48,7 @@ A name's rank combines three scores from 0 to 1. Set them under `ranking` in a p
 | `preferred_length` | `6` | Names up to this length get the full length score. |
 | `length_penalty` | `0.12` | Length score lost for each extra letter. This is a preference; `prefilter.max_length` is the hard limit. |
 | `min_relevance` | `0.15` | A weaker tie counts as no tie to the seeds. |
-| `keep_unrelated` | `false` | `true` keeps words with no tie and ranks them after every related word. On for `startup-company` and `book-creative`, which use invented words. |
+| `keep_unrelated` | `false` | `true` keeps words with no tie and ranks them after every related word. On for `oss-creative`, `startup-company`, and `book-creative`, which use invented words. |
 | `include_seeds` | `false` | `true` offers the seed words back as names. |
 
 Relevance comes from WordNet. Each seed spreads to the words linked to it and to the words whose definitions use it, and gets weaker with every step. Words that several seeds reach score higher, and broad words such as "device" score lower. A generator can add its own evidence by putting a 0 to 1 `relevance` in `generation_meta`, as the Datamuse, Wikipedia and Wiktionary generators do.
@@ -51,6 +62,8 @@ Three filters sit under `prefilter`:
 ## Dictation Check
 
 People say names to dictation tools and voice agents, and a name that comes back as something else is a poor name. `ng dictation` says each name in five sentences with two voices, transcribes every clip with two Whisper models, and needs 90% of the 20 readings to contain the name. Case, spaces and hyphens are ignored; a plural counts as a miss. What was heard instead is stored with the result.
+
+When the exact check fails, the result JSON can flag `replacement_safe` and provide a `suggested_replacement` if one distinctive token fills the name's slot in at least 70% of all trials. Common words are excluded. A suggestion leaves the candidate's dictation status as `failed`.
 
 ```bash
 pip install "novel-name[dictation]"

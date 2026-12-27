@@ -75,7 +75,7 @@ def cmd_init(
     if description:
         brief["description"] = description
     store = _storage(db)
-    row = store.create_project(project, loaded.name, brief)
+    row = store.create_project(project, loaded.name, brief if brief or brief_file else None)
     typer.echo(
         json.dumps(
             {"project": row["slug"], "profile": row["domain_profile"], "db": store.db_url},
@@ -146,12 +146,27 @@ def cmd_generate(
     project: str = typer.Option(..., "--project", "-p", help="Project slug."),
     limit: int = typer.Option(500, "--limit", "-n", help="Raw candidate budget."),
     generators: str = typer.Option("", "--generators", help="Comma-separated generator overrides."),
+    frame_file: Path | None = typer.Option(
+        None, "--frame-file", help="Merge a YAML or JSON mapping into the project frame."
+    ),
     db: str | None = typer.Option(None, "--db", help="Database URL."),
 ) -> None:
     """Run Stage 1 programmatic generators and Stage 2 deterministic pre-filtering."""
     names = [g.strip() for g in generators.split(",") if g.strip()]
+    frame = None
+    if frame_file is not None:
+        try:
+            frame = yaml.safe_load(frame_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, yaml.YAMLError) as exc:
+            typer.echo(f"Could not read frame file: {frame_file}", err=True)
+            raise typer.Exit(code=1) from exc
+        if not isinstance(frame, dict):
+            typer.echo("Frame file must contain a mapping.", err=True)
+            raise typer.Exit(code=1)
     payload = _run(
-        lambda: pipeline.generate(_storage(db), project, limit=limit, generators=names or None)
+        lambda: pipeline.generate(
+            _storage(db), project, limit=limit, generators=names or None, frame=frame
+        )
     )
     typer.echo(json.dumps(payload, indent=2))
 

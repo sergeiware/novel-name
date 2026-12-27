@@ -31,10 +31,20 @@ def open_project(store: StorageAdapter, slug: str) -> tuple[dict[str, Any], Doma
 
 
 def generate(
-    store: StorageAdapter, slug: str, *, limit: int = 500, generators: list[str] | None = None
+    store: StorageAdapter,
+    slug: str,
+    *,
+    limit: int = 500,
+    generators: list[str] | None = None,
+    frame: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     proj, profile = open_project(store, slug)
-    brief = dict(proj["brief_json"] or {})
+    brief = proj["brief_json"] or {}
+    if frame is not None:
+        # The frame is saved before generation. A failed run can use it on retry.
+        brief = store.merge_project_brief(slug, {"frame": frame})
+        if brief is None:
+            raise UnknownProjectError(f"Unknown project: {slug}")
     names = generators or list(profile.generators)
     raw = run_generators(names, brief, profile, limit=limit)
     rules = store.get_taste_rules(proj["id"])

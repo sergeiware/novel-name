@@ -12,13 +12,17 @@ from naming_engine.models import CandidateSeed
 from naming_engine.profiles import DomainProfile
 
 
-def _blend_pair(left: str, right: str) -> list[str]:
-    blends: list[str] = []
+def overlap_blend(left: str, right: str) -> str | None:
     max_overlap = min(len(left), len(right)) - 1
     for k in range(max_overlap, 0, -1):
         if left.endswith(right[:k]):
-            blends.append(left + right[k:])
-            break
+            return left + right[k:]
+    return None
+
+
+def _blend_pair(left: str, right: str) -> list[str]:
+    overlap = overlap_blend(left, right)
+    blends = [overlap] if overlap else []
     if len(left) >= 3 and len(right) >= 3:
         blends.append(left[:3] + right[-3:])
     return blends
