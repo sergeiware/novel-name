@@ -22,6 +22,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.engine import make_url
+from sqlalchemy.schema import CreateSchema
 
 from naming_engine.models import (
     REVIEW_VERDICTS,
@@ -95,7 +96,12 @@ class StorageAdapter:
     def init_db(self) -> None:
         if self.schema:
             with self.engine.begin() as conn:
-                conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{self.schema}"'))
+                exists = conn.execute(
+                    text("SELECT 1 FROM information_schema.schemata WHERE schema_name = :schema"),
+                    {"schema": self.schema},
+                ).scalar()
+                if exists is None:
+                    conn.execute(CreateSchema(self.schema, if_not_exists=True))
         metadata.create_all(self.engine)
 
     def create_project(
