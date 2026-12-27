@@ -173,9 +173,7 @@ class GitHubVerifier:
                     continue
                 if resp.status_code != 200:
                     results.extend(
-                        CollisionResult(
-                            n, self.surface, "error", {"http_status": resp.status_code}
-                        )
+                        CollisionResult(n, self.surface, "error", {"http_status": resp.status_code})
                         for n in chunk
                     )
                     continue

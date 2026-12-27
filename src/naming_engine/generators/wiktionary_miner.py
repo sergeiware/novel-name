@@ -34,7 +34,9 @@ class WiktionaryEtymologyMiner:
             return
         seen: set[str] = set()
         emitted = 0
-        headers = {"User-Agent": f"novel-name/{__version__} (+https://github.com/sergeiware/novel-name)"}
+        headers = {
+            "User-Agent": f"novel-name/{__version__} (+https://github.com/sergeiware/novel-name)"
+        }
         try:
             with httpx.Client(timeout=self.timeout, headers=headers) as client:
                 for seed in seeds[:8]:
