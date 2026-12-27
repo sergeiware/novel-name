@@ -121,6 +121,41 @@ def test_exported_review_doc_when_filled_in_then_the_verdict_imports(
     assert json.loads(result.output)["reviews_imported"] == 1, result.output
 
 
+def test_strict_export_requires_reasoning_then_uses_the_latest_evaluation(
+    db: str, engines: None, tmp_path: Path
+) -> None:
+    args = ["-p", "demo", "--db", db]
+    name_args = [*args, "--name", "steelworker"]
+    assert runner.invoke(app, ["dictation", *name_args]).exit_code == 0
+    doc = tmp_path / "review.md"
+    export = ["export", *args, "--format", "review-md"]
+    strict = [*export, "--require-reasoning", "-o", str(doc)]
+
+    missing = runner.invoke(app, strict)
+    assert missing.exit_code == 1, missing.output
+    assert "missing-reasoning: steelworker" in missing.stderr
+    assert not doc.exists()
+    permissive = runner.invoke(app, export)
+    assert permissive.exit_code == 0, permissive.output
+    assert "| Reasoning |" in permissive.output and "| Missing reasoning |" in permissive.output
+
+    evaluation = ["--model", "reviewer", "--score", "0.8", "--rationale"]
+    evaluate = ["evaluate", *name_args, *evaluation]
+    blank = runner.invoke(app, [*evaluate, " \n "])
+    assert blank.exit_code == 1 and "Rationale must not be blank" in blank.stderr
+    unknown = runner.invoke(app, ["evaluate", *args, "--name", "absent", *evaluation, "A reason"])
+    assert unknown.exit_code == 1 and "Unknown candidate: absent" in unknown.stderr
+    for rationale in ("Earlier idea", "Evokes a rig | crew.\nFits the brief."):
+        saved = runner.invoke(app, [*evaluate, rationale])
+        assert saved.exit_code == 0, saved.output
+
+    result = runner.invoke(app, strict)
+    assert result.exit_code == 0, result.output
+    markdown = doc.read_text()
+    assert "| Evokes a rig / crew. Fits the brief. |" in markdown
+    assert "Earlier idea" not in markdown
+
+
 def test_missing_extra_when_dictated_then_not_tested_and_never_ready(
     db: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

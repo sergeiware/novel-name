@@ -339,11 +339,43 @@ def cmd_import_history(
     )
 
 
+@app.command("evaluate")
+def cmd_evaluate(
+    project: str = typer.Option(..., "--project", "-p", help="Project slug."),
+    name: str = typer.Option(..., "--name", help="Candidate name."),
+    model: str = typer.Option(..., "--model", help="Evaluator identifier."),
+    score: float = typer.Option(..., "--score", help="Composite evaluation score."),
+    rationale: str = typer.Option(..., "--rationale", help="Explain why the name fits the brief."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+) -> None:
+    """Record a scored evaluation and its reasoning for an existing candidate."""
+    store = _storage(db)
+    proj = store.get_project(project)
+    if not proj:
+        typer.echo(f"Unknown project: {project}", err=True)
+        raise typer.Exit(code=1)
+    candidate = store.get_candidate_by_name(proj["id"], name)
+    if not candidate:
+        typer.echo(f"Unknown candidate: {name}", err=True)
+        raise typer.Exit(code=1)
+    try:
+        evaluation_id = store.record_evaluation(candidate["id"], model, score, {}, rationale)
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(json.dumps({"name": candidate["name"], "evaluation_id": evaluation_id}))
+
+
 @app.command("export")
 def cmd_export(
     project: str = typer.Option(..., "--project", "-p", help="Project slug."),
     limit: int = typer.Option(50, "--limit", "-n", help="Max survivors to include."),
     fmt: str = typer.Option("json", "--format", help="json or review-md."),
+    require_reasoning: bool = typer.Option(
+        False,
+        "--require-reasoning",
+        help="Fail a review-md export if any candidate lacks reasoning.",
+    ),
     output: Path | None = typer.Option(None, "--output", "-o", help="Write output to path."),
     db: str | None = typer.Option(None, "--db", help="Database URL."),
 ) -> None:
@@ -418,7 +450,21 @@ def cmd_export(
         ],
     }
     if fmt == "review-md":
-        text = render_review_markdown(proj, survivors, rules, reviews, held_back=held_back)
+        rationales = store.get_candidate_rationales([row["id"] for row in survivors])
+        for row in survivors:
+            row["evaluation_rationale"] = rationales.get(row["id"])
+        try:
+            text = render_review_markdown(
+                proj,
+                survivors,
+                rules,
+                reviews,
+                held_back=held_back,
+                require_reasoning=require_reasoning,
+            )
+        except ValueError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(code=1) from exc
     else:
         text = json.dumps(payload, indent=2, default=str)
     if output is not None:
