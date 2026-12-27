@@ -1,0 +1,40 @@
+name: video-game
+description: Video game titles (checks Steam Storefront, itch.io, and .com availability).
+
+prefilter:
+  min_length: 3
+  max_length: 14
+  min_syllables: 1
+  max_syllables: 3
+  normal_spelling_only: false
+  exclude_posix_binaries: false
+  min_vowel_ratio: 0.18
+  max_consonant_cluster: 3
+  banned_prefixes: []
+  banned_suffixes: ["ly", "ness", "ment", "tion"]
+
+generators:
+  - datamuse_expander
+  - wordnet_walker
+  - compound_miner
+  - wiktionary_miner
+  - wikipedia_miner
+  - phonetic_synth
+
+verification:
+  retry_base_delay: 0.5
+  ttl_days:
+    steam: 14
+    itch: 14
+    domain_com: 30
+  tiers:
+    - name: storefronts
+      surfaces: ["steam", "itch"]
+      fail_statuses: ["taken"]
+    - name: domain_check
+      surfaces: ["domain_com"]
+      fail_statuses: ["taken"]
+
+ranking:
+  preferred_length: 8
+  keep_unrelated: false
