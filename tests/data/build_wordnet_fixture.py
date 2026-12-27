@@ -23,6 +23,9 @@ CONTROLS = """
 canfield clothier costumed costume coursing course creaking creak famished famish loathing loathe
 shortage spring bed be canvas crisp plumb slur foreskin whore coolie prison barnstorm paddlewheel
 shitstorm shit rigging storms coop idly rigidly
+canton corbel beacon cadence lattice commons bobbin gesso silver phonetic
+open water shop floor way station curb stone front locket cello philter filter
+sulphur sulfur coral atrium vigil anthropic esplanade
 """
 MARKERS = (tone.ETHNIC_SLUR, tone.VULGARISM, tone.DISPARAGEMENT, *tone.SEXUAL_ROOTS)
 
@@ -42,7 +45,7 @@ def wanted_synsets() -> set[str]:
 
 def main() -> None:
     keep = wanted_synsets()
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory(dir=TARGET.parent) as folder:
         source = Path(folder) / "oewn.xml"
         wn.export(wn.lexicons(lexicon="oewn:2024"), source)
         resource = lmf.load(source, progress_handler=None)
@@ -64,8 +67,11 @@ def main() -> None:
                 sense["subcat"] = []
         smaller = Path(folder) / "subset.xml"
         lmf.dump(resource, smaller)
-        with TARGET.open("wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as out:
-            out.write(smaller.read_bytes())
+        compressed = gzip.compress(smaller.read_bytes(), mtime=0)
+        if not TARGET.exists() or TARGET.read_bytes() != compressed:
+            pending = Path(folder) / TARGET.name
+            pending.write_bytes(compressed)
+            pending.replace(TARGET)
     print(len(lexicon["synsets"]), "synsets,", TARGET.stat().st_size, "bytes")
 
 

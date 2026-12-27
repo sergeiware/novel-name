@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import typer
 import yaml
 
 from naming_engine import pipeline
+from naming_engine.eval_suite import run_eval_suite
 from naming_engine.generators import list_generators
 from naming_engine.lexicon import WordNetUnavailableError
 from naming_engine.mcp_server import run_stdio_server
@@ -22,6 +24,7 @@ from naming_engine.profiles import (
     load_riff_operations,
     ranking_lens,
 )
+from naming_engine.quality import score_candidate_quality
 from naming_engine.review_doc import (
     dictation_label,
     import_review_markdown,
@@ -89,6 +92,44 @@ def cmd_profiles() -> None:
     """List built-in declarative domain profiles."""
     for name in available_profiles():
         typer.echo(name)
+
+
+@app.command("quality")
+def cmd_quality(
+    name: list[str] = typer.Option(..., "--name", help="Candidate name (repeatable)."),
+    suite: str = typer.Option("", "--suite", help="Comma-separated names already in the suite."),
+    json_output: bool = typer.Option(False, "--json", help="Print all scores as JSON."),
+) -> None:
+    """Score spelling, sound, and separation from existing names."""
+    anchors = suite.split(",")
+    payload = _run(
+        lambda: {
+            "reports": [
+                {"name": word, **asdict(score_candidate_quality(word, suite_anchors=anchors))}
+                for word in name
+            ]
+        }
+    )
+    reports = payload["reports"]
+    if json_output:
+        typer.echo(json.dumps(reports, indent=2))
+        return
+    for report in reports:
+        status = "PASS" if report["passed"] else "FAIL"
+        flags = ", ".join(report["flags"])
+        line = f"{report['name']}  {status}  {report['overall']:.2f}"
+        typer.echo(f"{line}  {flags}" if flags else line)
+
+
+@app.command("eval-suite")
+def cmd_eval_suite(
+    case: str | None = typer.Option(None, "--case", help="Run just one named case."),
+) -> None:
+    """Run deterministic naming regressions and print the results as JSON."""
+    payload = _run(lambda: run_eval_suite(case))
+    typer.echo(json.dumps(payload, indent=2))
+    if not payload["passed"]:
+        raise typer.Exit(code=1)
 
 
 @app.command("operations")

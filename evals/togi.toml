@@ -1,0 +1,22 @@
+schema_version = 1
+
+[project]
+name = "novel-name"
+cases_dir = "cases"
+records_dir = "~/.local/state/togi/novel-name"
+
+[[suites]]
+name = "creative"
+kind = "regression"
+runner = "command"
+trials = 1
+
+[runners.command]
+timeout_s = 30
+ro_paths = ["~/.wn_data"]
+
+[seal]
+exclude_paths = ["evals"]
+
+[integrity]
+protected_paths = ["../src/naming_engine/eval_suite.py"]

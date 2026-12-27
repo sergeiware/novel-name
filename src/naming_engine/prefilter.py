@@ -6,10 +6,15 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from naming_engine.generators.phonetic_synth import syllable_count
 from naming_engine.lexicon import base_forms, cmu_entries, compound_parts, is_inflected, lemmas
 from naming_engine.models import CandidateSeed, Ranking, TasteRule
 from naming_engine.profiles import DomainProfile
+from naming_engine.quality import (
+    CONSONANT_RUN_RE,
+    estimate_syllables,
+    levenshtein,
+    score_candidate_quality,
+)
 from naming_engine.ranking import rank, ranking_settings, relevance_of
 from naming_engine.relevance import clean_seeds, related_words
 from naming_engine.tone import DEFAULT_MIN_VALENCE, tone_problem
@@ -223,39 +228,7 @@ POSIX_BINARIES: frozenset[str] = frozenset(
 )
 
 ASCII_SLUG_RE = re.compile(r"^[a-z][a-z0-9-]*[a-z0-9]$|^[a-z]$")
-CONSONANT_RUN_RE = re.compile(r"[bcdfghjklmnpqrstvwxz]+")
-VOWEL_GROUP_RE = re.compile(r"[aeiouy]+")
 HOME_ROW = set("asdfghjklertuiopncm")
-
-
-def estimate_syllables(word: str) -> int:
-    clean = re.sub(r"[^a-z]", "", word.lower())
-    if not clean:
-        return 0
-    entries = cmu_entries()
-    if clean in entries:
-        return syllable_count(entries[clean][0])
-    groups = len(VOWEL_GROUP_RE.findall(clean))
-    if clean.endswith("e") and groups > 1:
-        groups -= 1
-    return max(1, groups)
-
-
-def levenshtein(a: str, b: str) -> int:
-    if a == b:
-        return 0
-    if not a:
-        return len(b)
-    if not b:
-        return len(a)
-    prev = list(range(len(b) + 1))
-    for i, ch_a in enumerate(a, start=1):
-        curr = [i]
-        for j, ch_b in enumerate(b, start=1):
-            cost = 0 if ch_a == ch_b else 1
-            curr.append(min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost))
-        prev = curr
-    return prev[-1]
 
 
 def phonetic_quality_score(word: str, suite_anchors: set[str] | None = None) -> float:
@@ -344,6 +317,8 @@ def prefilter_candidates(
     banned_suffixes = [str(s).lower() for s in pf.get("banned_suffixes", [])]
     max_cluster = int(pf.get("max_consonant_cluster", 4))
     min_vowel_ratio = float(pf.get("min_vowel_ratio", 0.0))
+    quality_gate = bool(pf.get("candidate_quality", False))
+    tone_profile = (brief.get("frame") or {}).get("tone_profile", "organic_grounded")
     min_suite_dist = int(pf.get("min_suite_edit_distance", 0))
 
     history = {h.strip().lower() for h in (excluded_history or set())}
@@ -373,6 +348,15 @@ def prefilter_candidates(
         if norm in seed_words and not settings["include_seeds"]:
             drop("seed")
             continue
+        quality = None
+        banned_suffix = any(norm.endswith(suffix) for suffix in banned_suffixes)
+        if quality_gate and not banned_suffix and norm.isascii() and norm.isalpha():
+            quality = score_candidate_quality(
+                norm, suite_anchors=tuple(anchors), tone_profile=tone_profile
+            )
+            if not quality.passed:
+                drop(quality.flags[0])
+                continue
         parts = compound_parts(norm)
         if len(norm) < min_len or len(norm) > (max_compound_len if parts else max_len):
             drop("length")
@@ -386,7 +370,7 @@ def prefilter_candidates(
         if any(norm.startswith(p) for p in banned_prefixes):
             drop("banned_prefix")
             continue
-        if any(norm.endswith(s) for s in banned_suffixes):
+        if banned_suffix:
             drop("banned_suffix")
             continue
         if any(_matches_exclude_rule(norm, r) for r in exclude_rules):
@@ -441,7 +425,10 @@ def prefilter_candidates(
             drop("too_close_to_suite")
             continue
 
-        score = phonetic_quality_score(norm, anchors)
+        if quality_gate and quality is None:
+            drop("alien_gibberish")
+            continue
+        score = quality.overall if quality else phonetic_quality_score(norm, anchors)
         kept.append((seed, score))
         rankings[norm] = rank(norm, score, relevance, settings)
 

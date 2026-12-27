@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import re
-from collections import Counter, deque
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 from naming_engine.generators.combinatorial_permuter import overlap_blend
-from naming_engine.lexicon import compound_parts
+from naming_engine.generators.creative_frame import frame_domains, frame_words, round_robin
 from naming_engine.models import CandidateSeed
-from naming_engine.prefilter import CONSONANT_RUN_RE, estimate_syllables
 from naming_engine.profiles import DomainProfile
-from naming_engine.relevance import clean_seeds
+from naming_engine.quality import (
+    CONSONANT_RUN_RE,
+    estimate_syllables,
+    score_candidate_quality,
+)
 
 DEFAULT_DOMAINS = {
     "architecture": ("lintel", "louver", "plinth", "corbel", "cupola", "voussoir"),
@@ -24,7 +27,6 @@ DEFAULT_DOMAINS = {
     "civic": ("forum", "quorum", "agora", "charter", "rostrum", "borough"),
 }
 ENDINGS = ("a", "o", "i", "is", "en", "or", "el", "in", "um", "al", "ar")
-WORD = re.compile(r"[a-z]+")
 RESPELLINGS = (
     (re.compile(r"ck"), "k"),
     (re.compile(r"ph"), "f"),
@@ -32,16 +34,6 @@ RESPELLINGS = (
     (re.compile(r"([bdfgklmnprstz])\1"), r"\1"),
 )
 type Riff = tuple[str, str, str, str, str, dict[str, str]]
-
-
-def _round_robin[T](streams: Iterable[Iterable[T]]) -> Iterator[T]:
-    pending = deque(map(iter, streams))
-    while pending:
-        stream = pending.popleft()
-        for item in stream:
-            pending.append(stream)
-            yield item
-            break
 
 
 def _clippings(root: str) -> Iterator[str]:
@@ -52,9 +44,8 @@ def _clippings(root: str) -> Iterator[str]:
 
 def _respellings(root: str) -> Iterator[str]:
     for pattern, replacement in RESPELLINGS:
-        variant = pattern.sub(replacement, root)
-        if variant != root:
-            yield variant
+        for match in pattern.finditer(root):
+            yield root[: match.start()] + match.expand(replacement) + root[match.end() :]
 
 
 def _derivations(root: str) -> Iterator[str]:
@@ -72,10 +63,6 @@ def _blend(left: str, right: str) -> Iterator[str]:
                 yield joined
 
 
-def _words(raw: Any) -> tuple[str, ...]:
-    return tuple(word for word in clean_seeds(raw) if WORD.fullmatch(word))
-
-
 class CreativeRiffer:
     """Mix five transformations while capping the output attributed to each domain."""
 
@@ -86,24 +73,12 @@ class CreativeRiffer:
     ) -> Iterator[CandidateSeed]:
         frame = brief.get("frame") or {}
         mechanism = str(frame.get("mechanism") or brief.get("description") or "").strip()
-        anchors = (*_words(frame.get("roots")), *_words(frame.get("anchors")))
-        anchors = anchors or _words(brief.get("seeds"))
+        anchors = (*frame_words(frame.get("roots")), *frame_words(frame.get("anchors")))
+        anchors = anchors or frame_words(brief.get("seeds"))
         mechanism = mechanism or (
             f"work involving {', '.join(anchors)}" if anchors else "the tool's job"
         )
-        excluded_domains = set(clean_seeds(frame.get("banned_surface_domains")))
-        excluded_words = set(clean_seeds(frame.get("banned_words")))
-        domains = frame.get("domains")
-        lexicon = {
-            str(domain).strip().lower(): _words(words)
-            for domain, words in (DEFAULT_DOMAINS if domains is None else domains).items()
-        }
-        for domain in excluded_domains:
-            excluded_words.update(lexicon.pop(domain, ()))
-        lexicon = {
-            domain: tuple(word for word in words if word not in excluded_words)
-            for domain, words in lexicon.items()
-        }
+        lexicon, excluded_domains, excluded_words = frame_domains(frame, DEFAULT_DOMAINS)
         domain_of = {word: domain for domain, words in lexicon.items() for word in words}
         roots_by_domain = {domain: [] for domain in lexicon}
         for root in dict.fromkeys(anchors):
@@ -113,7 +88,7 @@ class CreativeRiffer:
         for root, domain in domain_of.items():
             if root not in anchors:
                 roots_by_domain[domain].append((domain, root))
-        roots = list(_round_robin(roots_by_domain.values()))
+        roots = list(round_robin(roots_by_domain.values()))
 
         cap = int(frame.get("max_per_domain", 12))
         if budget <= 0 or cap <= 0:
@@ -128,7 +103,7 @@ class CreativeRiffer:
 
         def transfers() -> Iterator[Riff]:
             for domain, root in roots:
-                if root in domain_of and 4 <= len(root) <= 8 and not compound_parts(root):
+                if root in domain_of and 4 <= len(root) <= 8:
                     description = f"Borrows the image of {root} from {domain}"
                     yield root, "cross_domain_transfer", domain, root, description, {}
 
@@ -152,16 +127,22 @@ class CreativeRiffer:
         streams = (
             transfers(),
             riff("clipping", _clippings, "Keeps a compact piece of {root}"),
-            riff("phonetic_variant", _respellings, "Respells {root} for a sharper sound"),
             blends(),
             riff("root_derivation", _derivations, "Adds a short ending to {root}"),
         )
+        if frame.get("allow_respellings") is True:
+            streams = (
+                *streams[:2],
+                riff("phonetic_variant", _respellings, "Respells {root} for a sharper sound"),
+                *streams[2:],
+            )
+        tone = frame.get("tone_profile", "organic_grounded")
         counts: Counter[str] = Counter()
         seen = set(excluded_words)
         prefilter = profile.prefilter
         cluster = int(prefilter.get("max_consonant_cluster", 3))
         vowel_ratio = float(prefilter.get("min_vowel_ratio", 0.22))
-        for name, method, domain, root, description, extra in _round_robin(streams):
+        for name, method, domain, root, description, extra in round_robin(streams):
             if counts[domain] >= cap or name in seen or not 4 <= len(name) <= 8:
                 continue
             if method != "cross_domain_transfer" and (
@@ -169,6 +150,8 @@ class CreativeRiffer:
                 or any(len(run) > cluster for run in CONSONANT_RUN_RE.findall(name))
                 or estimate_syllables(name) > 3
             ):
+                continue
+            if not score_candidate_quality(name, tone_profile=tone).passed:
                 continue
             seen.add(name)
             counts[domain] += 1
