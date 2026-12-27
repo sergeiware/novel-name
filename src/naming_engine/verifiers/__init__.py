@@ -102,9 +102,11 @@ def list_verifiers() -> dict[str, VerifierAdapter]:
     from naming_engine.verifiers.crates import CratesVerifier
     from naming_engine.verifiers.github import GitHubVerifier
     from naming_engine.verifiers.homebrew import HomebrewVerifier
+    from naming_engine.verifiers.itch import ItchVerifier
     from naming_engine.verifiers.npm import NpmVerifier
     from naming_engine.verifiers.pypi import PypiVerifier
     from naming_engine.verifiers.rdap_dns import RdapDnsVerifier
+    from naming_engine.verifiers.steam import SteamVerifier
 
     registry: dict[str, VerifierAdapter] = {
         "crates": CratesVerifier(),
@@ -112,6 +114,8 @@ def list_verifiers() -> dict[str, VerifierAdapter]:
         "npm": NpmVerifier(),
         "homebrew": HomebrewVerifier(),
         "github": GitHubVerifier(),
+        "steam": SteamVerifier(),
+        "itch": ItchVerifier(),
         "domain_com": RdapDnsVerifier("com"),
         "domain_dev": RdapDnsVerifier("dev"),
         "domain_io": RdapDnsVerifier("io"),
