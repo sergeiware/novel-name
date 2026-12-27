@@ -29,14 +29,19 @@ def test_registered_generator_riffs_in_five_ways_with_provenance() -> None:
     frame = {
         "mechanism": mechanism,
         "roots": ["locket"],
-        "anchors": ["phaser"],
-        "domains": {"craft": ["locket", "spool"], "music": ["phaser", "tempo", "cello"]},
+        "anchors": ["phaser", "philter"],
+        "domains": {
+            "craft": ["locket", "spool", "philter"],
+            "music": ["phaser", "tempo", "cello"],
+        },
+        "allow_respellings": True,
         "max_per_domain": 20,
     }
     rows = run_generators(["creative_riffer"], {"frame": frame}, profile, limit=100)
     methods = {row.name: row.generation_meta["method"] for row in rows}
     assert methods["locke"] == methods["ocket"] == methods["ocke"] == "clipping"
-    assert methods["loket"] == methods["faser"] == methods["celo"] == "phonetic_variant"
+    assert methods["filter"] == "phonetic_variant"
+    assert {"loket", "celo"}.isdisjoint(methods)
     assert methods["lockempo"] == "portmanteau"
     assert methods["locketa"] == "root_derivation"
     assert methods["spool"] == "cross_domain_transfer"
@@ -86,7 +91,9 @@ def test_registered_generator_uses_seed_fallback_and_diverse_default_lexicon() -
     ]
     assert len(set(transfers[:6])) == 6
     assert any(
-        row.name == "faser" and row.generation_meta["source_root"] == "phaser" for row in rows
+        row.generation_meta["source_root"] == "phaser"
+        and row.generation_meta["method"] == "clipping"
+        for row in rows
     )
 
 
@@ -94,6 +101,7 @@ def test_oss_creative_profile_uses_existing_filters_and_verification_tiers() -> 
     profile = load_profile("oss-creative")
     assert profile.generators == [
         "creative_riffer",
+        "phonosemantic_coiner",
         "phonetic_synth",
         "combinatorial_permuter",
         "wikipedia_miner",
@@ -103,7 +111,7 @@ def test_oss_creative_profile_uses_existing_filters_and_verification_tiers() -> 
     ]
     assert profile.prefilter == {
         "min_length": 4,
-        "max_length": 8,
+        "max_length": 9,
         "compound_max_length": 8,
         "min_syllables": 1,
         "max_syllables": 3,
@@ -114,7 +122,7 @@ def test_oss_creative_profile_uses_existing_filters_and_verification_tiers() -> 
         "banned_suffixes": ["ify", "ly", "hq"],
         "max_consonant_cluster": 3,
         "min_vowel_ratio": 0.22,
-        "min_suite_edit_distance": 2,
+        "candidate_quality": True,
     }
     assert {tier["name"]: tier["surfaces"] for tier in profile.verification["tiers"]} == {
         "tier1_fast": ["homebrew", "crates", "pypi"],
@@ -134,12 +142,14 @@ def test_oss_creative_profile_uses_existing_filters_and_verification_tiers() -> 
         "bräd",
     ]
     result = prefilter_candidates([CandidateSeed(name, "test") for name in names], profile)
-    assert [seed.name for seed, _ in result.kept] == ["loket"]
+    assert not result.kept
     assert result.dropped == {
-        "length": 2,
+        "length": 1,
+        "clunky_compound": 1,
         "posix_binary": 1,
         "banned_prefix": 1,
         "banned_suffix": 3,
+        "tacky_ck_swap": 1,
         "slug": 1,
     }
 

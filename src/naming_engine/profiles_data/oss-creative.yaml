@@ -2,6 +2,7 @@ name: oss-creative
 description: Creative coinages and metaphors for open-source backend packages and CLIs.
 generators:
   - creative_riffer
+  - phonosemantic_coiner
   - phonetic_synth
   - combinatorial_permuter
   - wikipedia_miner
@@ -10,7 +11,7 @@ generators:
   - wordnet_walker
 prefilter:
   min_length: 4
-  max_length: 8
+  max_length: 9
   compound_max_length: 8
   min_syllables: 1
   max_syllables: 3
@@ -21,7 +22,7 @@ prefilter:
   banned_suffixes: ["ify", "ly", "hq"]
   max_consonant_cluster: 3
   min_vowel_ratio: 0.22
-  min_suite_edit_distance: 2
+  candidate_quality: true
 verification:
   tiers:
     - name: tier1_fast

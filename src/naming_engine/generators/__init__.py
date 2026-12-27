@@ -39,6 +39,7 @@ def list_generators() -> dict[str, GeneratorPlugin]:
     from naming_engine.generators.creative_riffer import CreativeRiffer
     from naming_engine.generators.datamuse_expander import DatamuseExpander
     from naming_engine.generators.phonetic_synth import PhoneticSynth
+    from naming_engine.generators.phonosemantic_coiner import PhonosemanticCoiner
     from naming_engine.generators.wikipedia_miner import WikipediaDomainMiner
     from naming_engine.generators.wiktionary_miner import WiktionaryEtymologyMiner
     from naming_engine.generators.wordnet_walker import WordNetWalker
@@ -47,6 +48,7 @@ def list_generators() -> dict[str, GeneratorPlugin]:
         "wordnet_walker": WordNetWalker(),
         "compound_miner": CompoundMiner(),
         "creative_riffer": CreativeRiffer(),
+        "phonosemantic_coiner": PhonosemanticCoiner(),
         "phonetic_synth": PhoneticSynth(),
         "combinatorial_permuter": CombinatorialPermuter(),
         "datamuse_expander": DatamuseExpander(),

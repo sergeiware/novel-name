@@ -35,9 +35,56 @@ nn init -p my-tool --profile oss-creative
 nn generate -p my-tool --frame-file frame.yaml
 ```
 
-The `oss-creative` profile accepts four- to eight-character coinages and checks Homebrew, crates.io, PyPI, and GitHub. A frame file is a YAML or JSON mapping saved into the project's brief. Set `mechanism` to the job the tool does and `roots` or `anchors` to words worth riffing on. The optional `domains` mapping replaces the built-in lexicon. Use `max_per_domain` to cap each domain and `banned_surface_domains` or `banned_words` to exclude sources.
+The `oss-creative` profile accepts four- to nine-character names and checks Homebrew,
+crates.io, PyPI, and GitHub. A frame file is a YAML or JSON mapping saved into the project's
+brief. Set `mechanism` to the job the tool does and `roots` or `anchors` to words worth riffing on.
+Set `tone_profile` to guide the sound, for example `organic_grounded`, `warm`, or `lively`.
+Each creative generator uses `max_per_domain` to cap its output from individual domains and
+honors `banned_surface_domains` and `banned_words`. An optional `domains` mapping supplies
+the riffer's source words and limits the coiner's curated borrowing vocabulary.
 
-For a batch with generated reasoning on every candidate, add `--generators creative_riffer`. After verification and dictation, use `nn export -p my-tool --format review-md --require-reasoning`.
+Use `--generators creative_riffer,phonosemantic_coiner` for a batch where every name has
+generated reasoning. The riffer transfers images from other domains, clips words, and joins
+roots at an overlap. The coiner makes two- and three-syllable sounds from a tone palette,
+compresses meaningful stems, and borrows attested words from craft, architecture, botany,
+geology, music, and mythology. Setting `allow_respellings: true` enables the riffer's
+`phonetic_variant` method. Those variants still have to pass the quality checks.
+
+The profile uses the same deterministic verifier as `nn quality` to reject awkward clusters,
+cheap respellings, and clunky compounds and to rank the candidates that pass. Suite anchors
+saved as preferred `anchor` taste rules block names within two edits. Inspect names without
+opening a project:
+
+```sh
+nn quality --name coral --name kanton --name tector --suite tecton
+nn quality --name coral --name kanton --json
+```
+
+The JSON includes overall quality, anti-tackiness, phonotactic flow, tone fit, suite separation,
+and any failure flags. A flagged name appears with `passed: false`. The command still exits 0
+when scoring succeeds, so scripts can inspect the whole batch. After collision checks and
+dictation, use `nn export -p my-tool --format review-md --require-reasoning`.
+
+### Creative regression suite
+
+```sh
+nn eval-suite
+nn eval-suite --case held_out_taste_separation
+```
+
+The suite prints JSON and exits 1 if a regression case fails. It checks raw generator outputs
+for tackiness and awkward sounds, checks held-out pairwise taste separation, enforces domain
+limits, and checks that explanations are substantive. It uses the same Open English WordNet data
+as generation and makes no registry or model calls. Capture a baseline before changing a
+generator and keep the benchmark fixed while testing changes.
+
+The four cases in `evals/togi.toml` also run against a pinned commit. For a draft trial, use
+`togi run --config evals/togi.toml --suite creative --draft` with the project virtual environment
+on your PATH. Install the lexical data with `python -m wn download oewn:2024`, and export
+`WN_DATA_DIR="$HOME/.wn_data"` so the trial can find the read-only data mount. Togi requires
+bubblewrap. Its scored baseline and candidate runs require independent case admission.
+The bundled [creative naming skill](plugins/novel-name/skills/novel-name/SKILL.md) describes how
+to turn naming feedback into fixed regression cases.
 
 ## Ranking
 

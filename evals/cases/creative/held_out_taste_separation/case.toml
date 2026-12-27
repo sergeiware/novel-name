@@ -1,0 +1,20 @@
+schema_version = 1
+case_id = "held_out_taste_separation"
+summary = "The quality verifier separates held-out strong and weak names."
+origin = { type = "held", ref = "creative naming benchmark" }
+author = { id = "novel-name", kind = "agent", family = "codex" }
+prompt = "The quality verifier separates held-out strong and weak names."
+workspace = { repo = "@self", commit = "@candidate" }
+
+[command]
+argv = ["bash", "-c", 'PYTHONPATH=src python -m naming_engine.cli eval-suite --case "$1"', "_", "held_out_taste_separation"]
+requires = ["python"]
+env = ["WN_DATA_DIR"]
+
+[[graders]]
+type = "exit_code"
+spec = { equals = 0 }
+
+[[graders]]
+type = "regex"
+spec = { target = "stdout", pattern = '"passed": true' }
