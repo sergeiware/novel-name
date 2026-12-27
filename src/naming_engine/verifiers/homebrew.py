@@ -25,7 +25,7 @@ class HomebrewVerifier:
     def __init__(self, *, cache_dir: Path | None = None) -> None:
         if cache_dir is None:
             xdg = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-            cache_dir = Path(xdg) / "naming-engine"
+            cache_dir = Path(xdg) / "novel-name"
         self.cache_dir = cache_dir
         self._mem_index: tuple[set[str], set[str]] | None = None
 

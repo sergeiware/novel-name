@@ -10,9 +10,34 @@ import pytest
 
 from naming_engine.profiles import load_profile
 from naming_engine.storage.adapter import StorageAdapter
-from naming_engine.verifiers import AsyncVerificationRunner, classify_candidate_outcome
+from naming_engine.verifiers import (
+    AsyncVerificationRunner,
+    classify_candidate_outcome,
+    get_verifier,
+)
 from naming_engine.verifiers.github import GitHubVerifier
 from naming_engine.verifiers.homebrew import HomebrewVerifier
+
+
+@pytest.mark.asyncio
+async def test_homebrew_uses_xdg_cache_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    cache_dir = tmp_path / "novel-name"
+    cache_dir.mkdir()
+    (cache_dir / "homebrew-index.json").write_text(
+        '{"formulae": ["takenbrew"], "casks": []}', encoding="utf-8"
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(503))
+    ) as client:
+        results = await get_verifier("homebrew").check_batch(
+            ["takenbrew"], client, {"retry_base_delay": 0}
+        )
+
+    assert results[0].status == "taken"
 
 
 @pytest.mark.asyncio

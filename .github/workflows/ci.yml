@@ -31,4 +31,15 @@ jobs:
         run: |
           uv venv /tmp/pkg-smoke
           uv pip install --python /tmp/pkg-smoke/bin/python dist/*.whl
+          /tmp/pkg-smoke/bin/python - <<'PY'
+          from importlib.metadata import distribution
+
+          scripts = {
+              entry.name: entry.value
+              for entry in distribution("novel-name").entry_points
+              if entry.group == "console_scripts"
+          }
+          assert scripts == {"novel-name": "naming_engine.cli:app", "nn": "naming_engine.cli:app"}
+          PY
           /tmp/pkg-smoke/bin/novel-name --help
+          /tmp/pkg-smoke/bin/nn --help

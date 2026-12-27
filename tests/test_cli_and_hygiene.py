@@ -5,11 +5,30 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from naming_engine.cli import app
 
 runner = CliRunner()
+
+
+def test_cli_help_identifies_novel_name() -> None:
+    result = runner.invoke(app, ["--help"])
+
+    assert result.exit_code == 0, result.output
+    assert "Usage: nn " in result.output
+    assert "novel-name (CLI: nn)" in result.output
+
+
+def test_cli_init_uses_xdg_data_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.delenv("NAMING_DB_URL", raising=False)
+
+    result = runner.invoke(app, ["init", "--project", "demo"])
+
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "novel-name" / "naming.db").is_file()
 
 
 def test_cli_init_generate_review_export_flow(tmp_path: Path) -> None:

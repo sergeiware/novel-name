@@ -181,7 +181,7 @@ def handle_rpc_message(storage: StorageAdapter, msg: dict[str, Any]) -> dict[str
             "result": {
                 "protocolVersion": "2025-03-26",
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "name-gen", "version": __version__},
+                "serverInfo": {"name": "novel-name", "version": __version__},
             },
         }
     if method == "ping":

@@ -1,4 +1,4 @@
-"""Typer CLI for name-gen (alias: ng / naming)."""
+"""Typer CLI for novel-name (CLI: nn)."""
 
 from __future__ import annotations
 
@@ -32,8 +32,8 @@ from naming_engine.storage.adapter import StorageAdapter
 from naming_engine.verifiers import list_verifiers
 
 app = typer.Typer(
-    name="novel-name",
-    help="Programmatic and agentic naming engine (aliases: nn, ng).",
+    name="nn",
+    help="novel-name (CLI: nn)",
     no_args_is_help=True,
 )
 
