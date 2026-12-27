@@ -37,9 +37,6 @@ dev = [
 [project.scripts]
 novel-name = "naming_engine.cli:app"
 nn = "naming_engine.cli:app"
-name-gen = "naming_engine.cli:app"
-ng = "naming_engine.cli:app"
-naming = "naming_engine.cli:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/naming_engine"]

@@ -63,7 +63,7 @@ def test_mcp_server_initialize_list_and_review_roundtrip(storage: StorageAdapter
 
     init_resp = handle_rpc_message(storage, {"jsonrpc": "2.0", "id": 1, "method": "initialize"})
     assert init_resp is not None
-    assert init_resp["result"]["serverInfo"]["name"] == "name-gen"
+    assert init_resp["result"]["serverInfo"]["name"] == "novel-name"
 
     list_resp = handle_rpc_message(storage, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     assert list_resp is not None

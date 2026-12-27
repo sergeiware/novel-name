@@ -53,7 +53,7 @@ NOT_TESTED = {"status": "not_tested"}
 
 def data_dir() -> Path:
     xdg = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return Path(xdg) / "naming-engine"
+    return Path(xdg) / "novel-name"
 
 
 def default_db_url() -> str:

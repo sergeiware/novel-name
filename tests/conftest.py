@@ -1,4 +1,4 @@
-"""Shared fixtures for naming-engine Phase 1 tests."""
+"""Shared fixtures for novel-name tests."""
 
 from __future__ import annotations
 
