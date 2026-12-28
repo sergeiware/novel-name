@@ -6,7 +6,7 @@ import json
 import sys
 from typing import Any
 
-from naming_engine import __version__, pipeline
+from naming_engine import __version__, adhoc, pipeline
 from naming_engine.storage.adapter import StorageAdapter
 
 TOOLS: list[dict[str, Any]] = [
@@ -86,6 +86,23 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "naming_check_names",
+        "description": (
+            "Fast configurable ad-hoc validation for one or more candidate names across "
+            "specified registries, GitHub top-repo relevance, quality gate, and optional dictation."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "names": {"type": "array", "items": {"type": "string"}},
+                "profile": {"type": "string"},
+                "surfaces": {"type": "array", "items": {"type": "string"}},
+                "include_dictation": {"type": "boolean"},
+            },
+            "required": ["names"],
+        },
+    },
+    {
         "name": "naming_record_review",
         "description": (
             "Record a review verdict (liked, shortlisted, locked, rejected, batch_skipped)."
@@ -152,6 +169,14 @@ def _call_tool(storage: StorageAdapter, name: str, args: dict[str, Any]) -> dict
         limit = int(args.get("limit") or 50)
         rows = storage.get_survivors(proj["id"], limit=limit, include_soft=include_soft)
         return {"project": proj["slug"], "count": len(rows), "survivors": rows}
+
+    if name == "naming_check_names":
+        return adhoc.check_names_adhoc(
+            list(args["names"]),
+            profile=str(args.get("profile") or "oss-creative"),
+            surfaces=args.get("surfaces"),
+            include_dictation=bool(args.get("include_dictation", False)),
+        )
 
     if name == "naming_record_review":
         proj = storage.get_project(args["project"])
