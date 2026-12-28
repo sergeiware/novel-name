@@ -49,11 +49,32 @@ def _extract_meaning_and_origin(
     rationale: str,
 ) -> tuple[str, str, str]:
     meaning = str(meta.get("meaning") or meta.get("definition") or meta.get("gloss") or "").strip()
+    reasoning = str(meta.get("reasoning") or "").strip()
     origin = str(meta.get("origin") or meta.get("etymology") or meta.get("language") or "").strip()
+    source_root = str(meta.get("source_root") or meta.get("root") or "").strip()
+    method = str(meta.get("method") or "").strip().replace("_", " ")
+    source = str(meta.get("source") or "").strip()
     domain = str(meta.get("domain") or meta.get("category") or meta.get("frame") or "").strip()
-    if not meaning and rationale:
-        first_sentence = rationale.strip().splitlines()[0].strip()
-        meaning = first_sentence[:180]
+
+    if not origin:
+        if source_root and method:
+            origin = f'{method} from "{source_root}"'
+        elif source_root:
+            origin = f'from "{source_root}"'
+        elif source:
+            origin = source
+
+    if not meaning and reasoning:
+        concise = reasoning.split(" to evoke the role described as", 1)[0].strip()
+        if concise and not concise.endswith("."):
+            concise += "."
+        meaning = concise[:180]
+    if not meaning and origin and domain:
+        meaning = f"{origin.capitalize()} ({domain} domain)."
+    elif not meaning and origin:
+        meaning = f"Derived {origin}."
+    elif not meaning and rationale and "outcome rubric" not in rationale.lower():
+        meaning = rationale.strip().splitlines()[0].strip()[:180]
     return meaning, origin, domain
 
 
