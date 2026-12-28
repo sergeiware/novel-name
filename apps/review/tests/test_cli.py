@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import patch
 
+import click
 import pytest
 from review_app.server import create_app
 from typer.testing import CliRunner
@@ -23,7 +24,7 @@ def test_nn_starts_member_with_same_port_option_and_disposable_demo():
 def test_demo_refuses_real_storage_and_search_loop(options):
     result = CliRunner().invoke(app, ["serve", "--demo", *options])
     assert result.exit_code != 0
-    assert "--demo cannot" in result.output
+    assert "--demo cannot" in click.unstyle(result.output)
 
 
 @pytest.mark.tailnet_app_kit_clause("WA-1")
