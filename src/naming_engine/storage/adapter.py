@@ -626,6 +626,28 @@ class StorageAdapter:
         with self.engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings().all()]
 
+    def list_all_reviews(self) -> list[dict[str, Any]]:
+        """Return all human reviews across every project, newest first."""
+        stmt = (
+            select(
+                human_reviews.c.id,
+                human_reviews.c.candidate_id,
+                candidates.c.project_id,
+                candidates.c.name,
+                candidates.c.normalized_name,
+                candidates.c.generator_name,
+                human_reviews.c.verdict,
+                human_reviews.c.reason_tags,
+                human_reviews.c.feedback_note,
+                human_reviews.c.batch_id,
+                human_reviews.c.reviewed_at,
+            )
+            .join(candidates, human_reviews.c.candidate_id == candidates.c.id)
+            .order_by(human_reviews.c.reviewed_at.desc())
+        )
+        with self.engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings().all()]
+
     def record_evaluation(
         self,
         candidate_id: str,
