@@ -10,3 +10,4 @@ dist/
 build/
 target/
 Cargo.lock
+node_modules

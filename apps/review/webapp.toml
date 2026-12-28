@@ -1,0 +1,11 @@
+id = "novel-name"
+title = "novel-name Review"
+short_name = "novel-name"
+health = "/healthz"
+dependencies = ["database"]
+theme_color = "#0f172a"
+background_color = "#0f172a"
+start = ["serve", "--host", "127.0.0.1", "--with-loop"]
+health_failures_before_restart = 3
+poll_interval_seconds = 15
+max_backoff_seconds = 300

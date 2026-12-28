@@ -1,229 +1,11 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f172a">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="icon" type="image/svg+xml" href="__ASSET_PREFIX__/favicon.svg">
-<link rel="apple-touch-icon" sizes="180x180" href="__ASSET_PREFIX__/apple-touch-icon.png">
-<link rel="manifest" href="__ASSET_PREFIX__/manifest.webmanifest">
-<title>novel-name · Review Queue</title>
-<style>
-  :root {
-    --bg: #0b1120;
-    --surface: #111827;
-    --surface-2: #1e293b;
-    --border: #334155;
-    --text: #f8fafc;
-    --muted: #94a3b8;
-    --accent: #38bdf8;
-    --accent-bg: rgba(56, 189, 248, 0.08);
-    --like: #16a34a;
-    --like-bg: rgba(22, 163, 74, 0.16);
-    --maybe: #d97706;
-    --maybe-bg: rgba(217, 119, 6, 0.16);
-    --no: #dc2626;
-    --no-bg: rgba(220, 38, 38, 0.16);
-    --ok: #22c55e;
-    --warn: #f59e0b;
-    --bad: #ef4444;
-    --radius: 14px;
-  }
-  @media (prefers-color-scheme: light) {
-    :root {
-      --bg: #f8fafc;
-      --surface: #ffffff;
-      --surface-2: #f1f5f9;
-      --border: #cbd5e1;
-      --text: #0f172a;
-      --muted: #475569;
-      --accent: #0369a1;
-      --accent-bg: rgba(3, 105, 161, 0.1);
-      --like-bg: rgba(22, 163, 74, 0.12);
-      --maybe-bg: rgba(217, 119, 6, 0.12);
-      --no-bg: rgba(220, 38, 38, 0.12);
-      --ok: #15803d;
-      --warn: #b45309;
-      --bad: #b91c1c;
-    }
-  }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
-  body {
-    margin: 0;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-    background: var(--bg);
-    color: var(--text);
-    line-height: 1.45;
-    -webkit-font-smoothing: antialiased;
-  }
-  .wrap { max-width: 960px; margin: 0 auto; padding: 14px 14px 96px; }
-  header {
-    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
-    justify-content: space-between; margin-bottom: 12px;
-  }
-  .brand { font-weight: 700; font-size: 1.05rem; letter-spacing: -0.01em; display: flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; }
-  .brand > span { white-space: nowrap; flex-shrink: 0; }
-  .header-right { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  select, input[type="text"] {
-    background: var(--surface); color: var(--text); border: 1px solid var(--border);
-    border-radius: 10px; padding: 8px 12px; min-height: 44px; font-size: 0.95rem; max-width: 100%; min-width: 0;
-  }
-  input[type="text"]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .tabs { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 4px; gap: 4px; }
-  .tab {
-    border: 0; background: transparent; color: var(--muted); padding: 8px 12px; min-height: 44px;
-    border-radius: 8px; font-weight: 600; font-size: 0.88rem; cursor: pointer;
-  }
-  .tab.active { background: var(--surface-2); color: var(--text); }
-  .stats {
-    display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
-    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 10px 14px; font-size: 0.84rem; color: var(--muted); margin-bottom: 10px;
-  }
-  .stats strong { color: var(--text); font-weight: 700; }
-  .kbd-bar {
-    display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center;
-    font-size: 0.78rem; color: var(--muted); margin: 0 2px 12px;
-  }
-  .pill {
-    display: inline-flex; align-items: center; gap: 5px; font-size: 0.78rem;
-    padding: 4px 9px; border-radius: 999px; border: 1px solid var(--border);
-    background: var(--surface-2); color: var(--text); text-decoration: none;
-  }
-  .pill.ok { border-color: rgba(34,197,94,0.45); color: var(--ok); }
-  .pill.warn { border-color: rgba(245,158,11,0.45); color: var(--warn); }
-  .pill.bad { border-color: rgba(239,68,68,0.45); color: var(--bad); }
-  .card {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
-    padding: 20px; box-shadow: 0 8px 28px rgba(0,0,0,0.18);
-  }
-  .name-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-  .cand-name { font-size: clamp(2rem, 6vw, 3rem); font-weight: 800; letter-spacing: -0.02em; margin: 0; }
-  .score-box { text-align: right; }
-  .score-num { font-size: 1.5rem; font-weight: 800; color: var(--accent); }
-  .delta-up { color: var(--ok); font-weight: 700; font-size: 0.82rem; }
-  .delta-down { color: var(--bad); font-weight: 700; font-size: 0.82rem; }
-  .audio-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
-  .btn-sm {
-    border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
-    border-radius: 10px; padding: 8px 12px; min-height: 44px; font-size: 0.85rem; font-weight: 600; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 6px;
-  }
-  .btn-sm:hover:not(:disabled) { border-color: var(--accent); }
-  .btn-sm:disabled { opacity: 0.45; cursor: not-allowed; }
-  .btn-sm.refresh-ready { border-color: var(--accent); background: var(--accent-bg); color: var(--text); }
-  .meaning { margin: 14px 0 8px; font-size: 1.02rem; }
-  .meta-line { color: var(--muted); font-size: 0.86rem; margin-bottom: 12px; }
-  .receipts { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
-  .reasons { display: flex; flex-wrap: wrap; gap: 7px; margin: 14px 0 10px; }
-  .chip {
-    border: 1px solid var(--border); background: var(--surface-2); color: var(--muted);
-    border-radius: 999px; padding: 7px 12px; font-size: 0.84rem; cursor: pointer; user-select: none;
-  }
-  .chip.selected { border-color: var(--accent); color: var(--text); background: rgba(56, 189, 248, 0.16); }
-  .note-input { width: 100%; margin: 6px 0 14px; }
-  .actions {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 8px;
-  }
-  .act {
-    min-height: 54px; border-radius: 14px; font-size: 1.02rem; font-weight: 700;
-    cursor: pointer; border: 2px solid transparent; display: flex; align-items: center;
-    justify-content: center; gap: 8px; transition: transform 0.05s ease;
-  }
-  .act:active { transform: scale(0.98); }
-  .act.no { background: var(--no-bg); border-color: var(--no); color: var(--no); }
-  .act.maybe { background: var(--maybe-bg); border-color: var(--maybe); color: var(--maybe); }
-  .act.like { background: var(--like-bg); border-color: var(--like); color: var(--like); }
-  .kbd { font-size: 0.74rem; opacity: 0.8; border: 1px solid currentColor; border-radius: 5px; padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .list-table { display: flex; flex-direction: column; gap: 12px; }
-  .list-row {
-    background: var(--surface); border: 1.5px solid var(--border); border-radius: var(--radius);
-    padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start;
-    justify-content: space-between; cursor: pointer; transition: border-color 0.06s ease, background 0.06s ease;
-  }
-  .list-row.focused {
-    border-color: var(--accent);
-    background: var(--accent-bg);
-    box-shadow: 0 0 0 1px var(--accent);
-  }
-  .list-main { flex: 1 1 320px; min-width: 0; }
-  .list-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .list-name { font-size: 1.15rem; font-weight: 800; }
-  .list-fit { margin: 6px 0 6px; font-size: 0.94rem; color: var(--text); }
-  .row-note-wrap { margin-top: 8px; }
-  .row-note { width: 100%; padding: 6px 10px; font-size: 0.86rem; border-radius: 8px; }
-  .list-acts { display: flex; gap: 6px; align-items: center; align-self: center; }
-  .mini-act {
-    min-height: 40px; min-width: 64px; border-radius: 10px; font-weight: 700; font-size: 0.85rem;
-    cursor: pointer; border: 1.5px solid transparent; display: inline-flex; align-items: center;
-    justify-content: center; gap: 5px; transition: transform 0.05s ease;
-  }
-  .mini-act:active { transform: scale(0.96); }
-  .mini-act.no { background: var(--no-bg); border-color: var(--no); color: var(--no); }
-  .mini-act.maybe { background: var(--maybe-bg); border-color: var(--maybe); color: var(--maybe); }
-  .mini-act.like { background: var(--like-bg); border-color: var(--like); color: var(--like); }
-  .toast {
-    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
-    background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
-    padding: 10px 16px; border-radius: 999px; font-size: 0.88rem; font-weight: 600;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.35); opacity: 0; pointer-events: none; transition: opacity 0.14s;
-    z-index: 40;
-  }
-  .toast.show { opacity: 1; }
-  .empty { text-align: center; padding: 48px 16px; color: var(--muted); }
-  @media (max-width: 600px) {
-    .kbd, .kbd-bar { display: none; }
-    .actions {
-      position: fixed; left: 0; right: 0; bottom: 0; margin: 0;
-      padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
-      background: var(--surface); border-top: 1px solid var(--border); z-index: 20;
-    }
-  }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <header>
-    <div class="brand">
-      <span>novel-name</span>
-      <select id="projectSelect" aria-label="Project"></select>
-    </div>
-    <div class="header-right">
-      <button type="button" class="btn-sm refresh-ready" id="btnRefreshRanking" hidden title="Apply newest ranking (R)">↻ Refresh ranking <span class="kbd">R</span></button>
-      <button type="button" class="btn-sm" id="btnUndo" disabled title="Undo last verdict (Z)">↩ Undo <span class="kbd">Z</span></button>
-      <div class="tabs" role="tablist">
-        <button class="tab active" data-view="list" role="tab" aria-selected="true">Ranked List</button>
-        <button class="tab" data-view="candidates" role="tab" aria-selected="false">Candidates</button>
-        <button class="tab" data-view="focus" role="tab" aria-selected="false">Focus</button>
-        <button class="tab" data-view="history" role="tab" aria-selected="false">History</button>
-      </div>
-    </div>
-  </header>
 
-  <div class="stats" id="statsBar" aria-live="polite">Loading queue…</div>
-  <div class="kbd-bar" aria-label="Keyboard shortcuts">
-    <span><span class="kbd">↑</span>/<span class="kbd">↓</span> select</span>
-    <span><span class="kbd">Y</span> yes</span>
-    <span><span class="kbd">M</span> maybe</span>
-    <span><span class="kbd">N</span> no</span>
-    <span><span class="kbd">F</span> note</span>
-    <span><span class="kbd">Space</span> listen</span>
-    <span><span class="kbd">Z</span> undo</span>
-    <span><span class="kbd">R</span> refresh</span>
-  </div>
-  <main id="mainView"></main>
-</div>
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
+import { createLiveClient, formatAge } from "@tailnet-app-kit/core/client";
+import { attachPullToRefresh } from "@tailnet-app-kit/core/pull";
+import "./style.css";
+import { stableQueue } from "./queue.js";
 
-<script>
-const BASE = (() => {
-  let p = window.location.pathname;
-  if (p.endsWith("/")) p = p.slice(0, -1);
-  return p;
-})();
-const api = (path) => `${BASE}${path}`;
+const BASE = new URL(import.meta.env.BASE_URL, location.origin).href;
+const api = (path) => new URL(path.replace(/^\//, ""), BASE).href;
 
 let state = {
   projects: [],
@@ -238,10 +20,40 @@ let state = {
   undoStack: [],
   inFlight: 0,
   syncGeneration: 0,
-  pendingRefresh: null,
-  pendingRefreshCount: 0,
+  snapshot: null,
+  includeFiltered: false,
   pendingAnsweredNames: new Set(),
 };
+
+function pendingNames() {
+  const prefix = `${state.project}\0`;
+  return new Set([...state.pendingAnsweredNames].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length)));
+}
+
+function restoreFailedAnswer(entry) {
+  state.undoStack = state.undoStack.filter((item) => item !== entry);
+  if (entry.undone || state.project !== entry.project) return;
+  const queue = state.data.queue;
+  if (!queue.some((item) => item.name === entry.item.name)) queue.splice(Math.min(entry.index, queue.length), 0, entry.item);
+  state.rowNotes[entry.item.name] = entry.note;
+  state.selectedReasons = new Set(entry.reasons);
+  const stats = state.data.stats;
+  stats.waiting_count += 1;
+  stats.reviewed_count = Math.max(0, stats.reviewed_count - 1);
+  const counter = entry.action === "like" || entry.action === "yes" ? "liked_count" : entry.action === "maybe" ? "maybe_count" : "rejected_count";
+  stats[counter] = Math.max(0, (stats[counter] || 0) - 1);
+  render(false);
+}
+
+function restoreFailedUndo(entry) {
+  entry.undone = false;
+  state.undoStack.push(entry);
+  if (state.project !== entry.project) return;
+  state.data.queue = state.data.queue.filter((item) => item.name !== entry.item.name);
+  state.data.stats.waiting_count = Math.max(0, state.data.stats.waiting_count - 1);
+  state.data.stats.reviewed_count += 1;
+  render(false);
+}
 
 function showToast(msg) {
   const el = document.getElementById("toast");
@@ -259,39 +71,6 @@ function updateUndoButton() {
   btn.innerHTML = count > 0
     ? `↩ Undo (${count}) <span class="kbd">Z</span>`
     : `↩ Undo <span class="kbd">Z</span>`;
-}
-
-function updateRefreshButton() {
-  const btn = document.getElementById("btnRefreshRanking");
-  if (!btn) return;
-  if (!state.pendingRefresh) {
-    btn.hidden = true;
-    return;
-  }
-  btn.hidden = false;
-  const count = state.pendingRefreshCount;
-  const suffix = count > 0 ? ` (${count})` : "";
-  btn.innerHTML = `↻ Refresh ranking${suffix} <span class="kbd">R</span>`;
-}
-
-function applyPendingRefresh() {
-  if (!state.pendingRefresh) return;
-  const focusedName = state.data?.queue?.[state.focusedIndex]?.name;
-  const fresh = state.pendingRefresh;
-  const filteredQueue = (fresh.queue || []).filter(
-    (q) => !state.pendingAnsweredNames.has(q.name)
-  );
-  state.data = { ...fresh, queue: filteredQueue };
-  state.pendingRefresh = null;
-  state.pendingRefreshCount = 0;
-  if (focusedName) {
-    const newIdx = filteredQueue.findIndex((q) => q.name === focusedName);
-    if (newIdx >= 0) state.focusedIndex = newIdx;
-  }
-  clampFocus();
-  updateRefreshButton();
-  if (state.view !== "history") render(false);
-  showToast("Ranking refreshed");
 }
 
 function speak(name, slow = false) {
@@ -360,7 +139,6 @@ function renderStats() {
   ].filter(Boolean).join("");
   updateProjectWaitingCount(s.waiting_count);
   updateUndoButton();
-  updateRefreshButton();
 }
 
 function renderReceipts(item) {
@@ -418,7 +196,7 @@ function renderFocus() {
       <div class="meta-line">${esc(originBits)}</div>
       <div class="receipts">${renderReceipts(item)}</div>
       <div class="reasons" id="reasonChips">
-        ${reasons.map((r) => `<button type="button" class="chip ${state.selectedReasons.has(r.id) ? "selected" : ""}" data-reason="${esc(r.id)}">${esc(r.label)}</button>`).join("")}
+        ${reasons.map((r) => `<button type="button" class="chip ${state.selectedReasons.has(r.id) ? "selected" : ""}" aria-pressed="${state.selectedReasons.has(r.id)}" data-reason="${esc(r.id)}">${esc(r.label)}</button>`).join("")}
       </div>
       <input type="text" id="noteInput" class="note-input" value="${esc(draftNote)}" placeholder="Optional note (free text, press F)…" aria-label="Optional feedback note">
       <div class="actions">
@@ -438,6 +216,7 @@ function renderFocus() {
       if (state.selectedReasons.has(id)) state.selectedReasons.delete(id);
       else state.selectedReasons.add(id);
       btn.classList.toggle("selected");
+      btn.setAttribute("aria-pressed", String(state.selectedReasons.has(id)));
     };
   });
   document.querySelectorAll(".actions .act").forEach((btn) => {
@@ -466,10 +245,10 @@ function renderList(scrollToFocused = false) {
           ${deltaHtml(item.rank_delta)}
           <button type="button" class="btn-sm" data-speak="${esc(item.name)}" title="Listen (Space)">🔊</button>
           <span class="pill">${item.queue_score.toFixed(1)}</span>
-          <span class="meta-line" style="margin:0;">${item.length}L · ${item.syllables} syl</span>
+          <span class="meta-line" data-inline="true">${item.length}L · ${item.syllables} syl</span>
         </div>
         <div class="list-fit">${esc(fitLine)}</div>
-        <div class="receipts" style="margin:0;">${renderReceipts(item)}</div>
+        <div class="receipts" data-inline="true">${renderReceipts(item)}</div>
         <div class="row-note-wrap">
           <input type="text" class="row-note" data-note-for="${esc(item.name)}" value="${esc(draftNote)}" placeholder="Add feedback note… (F)" aria-label="Feedback note for ${esc(item.name)}">
         </div>
@@ -549,12 +328,12 @@ function renderCandidates() {
           <span class="list-name">${esc(item.name)}</span>
           <span class="pill ${cls}">${esc(badge)}</span>
           <button type="button" class="btn-sm" data-speak="${esc(item.name)}" title="Listen">🔊</button>
-          <span class="meta-line" style="margin:0;">${item.length}L · ${item.syllables} syl</span>
+          <span class="meta-line" data-inline="true">${item.length}L · ${item.syllables} syl</span>
           ${(item.reason_tags || []).map((t) => `<span class="pill">${esc(t)}</span>`).join("")}
         </div>
         <div class="list-fit">${esc(fitLine)}</div>
-        ${item.feedback_note ? `<div class="meta-line" style="margin:4px 0 6px;">Note: ${esc(item.feedback_note)}</div>` : ""}
-        <div class="receipts" style="margin:0;">${renderReceipts(item)}</div>
+        ${item.feedback_note ? `<div class="meta-line" data-note-meta="true">Note: ${esc(item.feedback_note)}</div>` : ""}
+        <div class="receipts" data-inline="true">${renderReceipts(item)}</div>
       </div>
     </div>`;
   }).join("")}</div>`;
@@ -577,157 +356,77 @@ function renderHistory() {
           <span class="pill ${h.verdict === "liked" || h.verdict === "locked" ? "ok" : h.verdict === "shortlisted" ? "warn" : "bad"}">${esc(h.verdict)}</span>
           ${(h.reason_tags || []).map((t) => `<span class="pill">${esc(t)}</span>`).join("")}
         </div>
-        ${h.feedback_note ? `<div class="meta-line" style="margin-top:4px;">${esc(h.feedback_note)}</div>` : ""}
+        ${h.feedback_note ? `<div class="meta-line" data-history-note="true">${esc(h.feedback_note)}</div>` : ""}
       </div>
     </div>
   `).join("")}</div>`;
 }
 
 function render(scrollToFocused = false) {
+  const active = document.activeElement;
+  const noteFor = active?.dataset?.noteFor;
+  const noteId = active?.id === "noteInput" ? "noteInput" : null;
+  const selection = [active?.selectionStart, active?.selectionEnd];
+  const scroll = window.scrollY;
   renderStats();
   if (state.view === "list") renderList(scrollToFocused);
   else if (state.view === "candidates") renderCandidates();
   else if (state.view === "focus") renderFocus();
   else renderHistory();
+  const input = noteId ? document.getElementById(noteId) :
+    [...document.querySelectorAll(".row-note")].find((el) => el.dataset.noteFor === noteFor);
+  if (input && (noteId || noteFor)) {
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(...selection);
+  }
+  if (!scrollToFocused) window.scrollTo(0, scroll);
 }
 
-async function loadProjects() {
-  const res = await fetch(api("/api/projects"));
-  const body = await res.json();
-  state.projects = body.projects || [];
+function selectProject() {
   const sel = document.getElementById("projectSelect");
+  const oldProject = state.project;
+  state.projects = state.snapshot?.projects || [];
   sel.innerHTML = state.projects.map((p) =>
     `<option value="${esc(p.slug)}">${esc(p.slug)} (${p.waiting_count} waiting)</option>`
   ).join("");
-  if (!state.project || !state.projects.some((p) => p.slug === state.project)) {
-    const withWaiting = state.projects.find((p) => p.waiting_count > 0);
-    state.project = (withWaiting || state.projects[0] || {}).slug || "";
+  if (!state.projects.some((p) => p.slug === state.project)) {
+    state.project = (state.projects.find((p) => p.waiting_count > 0) || state.projects[0] || {}).slug || "";
   }
   sel.value = state.project;
-  sel.onchange = () => {
-    state.project = sel.value;
-    state.focusedIndex = 0;
-    const u = new URL(window.location.href);
-    u.searchParams.set("project", state.project);
-    window.history.replaceState({}, "", u);
-    loadQueue();
+  if (oldProject !== state.project) state.data = null;
+}
+
+function loadQueue() {
+  state.data = null;
+  state.focusedIndex = 0;
+  state.selectedReasons.clear();
+  state.rowNotes = {};
+  state.syncGeneration += 1;
+  applySnapshot();
+}
+
+function loadCandidates() { applySnapshot(); }
+function loadHistory() { applySnapshot(); }
+
+function applySnapshot() {
+  const project = state.snapshot?.reviews?.[state.project];
+  if (!project) { render(); return; }
+  const body = state.includeFiltered ? project.filtered : project.ranked;
+  state.data = {
+    ...body,
+    queue: stableQueue(state.data?.queue || [], body.queue || [], pendingNames()),
   };
-}
-
-async function prefetchRemainingPages(projectSlug, startOffset, myGen) {
-  let offset = startOffset;
-  while (state.project === projectSlug && myGen === state.syncGeneration) {
-    try {
-      const res = await fetch(
-        api(`/api/queue?project=${encodeURIComponent(projectSlug)}&offset=${offset}&limit=50`)
-      );
-      if (!res.ok) break;
-      const page = await res.json();
-      if (state.project !== projectSlug || myGen !== state.syncGeneration) break;
-      const incoming = (page.queue || []).filter(
-        (q) => !state.pendingAnsweredNames.has(q.name)
-      );
-      if (!incoming.length) break;
-      const existing = new Set((state.data?.queue || []).map((q) => q.name));
-      let added = 0;
-      for (const item of incoming) {
-        if (!existing.has(item.name)) {
-          state.data.queue.push(item);
-          existing.add(item.name);
-          added += 1;
-        }
-      }
-      if (added > 0 && state.view !== "history") render(false);
-      if (!page.has_more) break;
-      offset += (page.queue || []).length;
-    } catch (_err) {
-      break;
-    }
-  }
-}
-
-async function loadQueue() {
-  if (!state.project) { render(); return; }
-  const slug = state.project;
-  const myGen = ++state.syncGeneration;
-  const res = await fetch(api(`/api/queue?project=${encodeURIComponent(slug)}&offset=0&limit=30`));
-  state.data = await res.json();
-  state.pendingRefresh = null;
-  state.pendingRefreshCount = 0;
+  state.candidates = project.candidates;
+  state.history = project.history;
   clampFocus();
-  render();
-  if (state.data.has_more) {
-    prefetchRemainingPages(slug, (state.data.queue || []).length, myGen);
-  }
-}
-
-async function loadCandidates() {
-  if (!state.project) return;
-  const res = await fetch(api(`/api/candidates?project=${encodeURIComponent(state.project)}&limit=200`));
-  const body = await res.json();
-  state.candidates = body.candidates || [];
-  render();
-}
-
-async function loadHistory() {
-  if (!state.project) return;
-  const res = await fetch(api(`/api/history?project=${encodeURIComponent(state.project)}&limit=80`));
-  const body = await res.json();
-  state.history = body.reviews || [];
-  render();
-}
-
-function _countQueueDelta(currentQueue, nextQueue) {
-  const curNames = currentQueue.map((q) => q.name);
-  const curPos = new Map(curNames.map((n, i) => [n, i]));
-  let changes = 0;
-  nextQueue.forEach((item, idx) => {
-    const prev = curPos.get(item.name);
-    if (prev === undefined || prev !== idx) changes += 1;
-  });
-  return changes;
+  render(false);
 }
 
 function _reconcileServerData(body, myGen) {
   if (myGen !== state.syncGeneration || !body) return;
-  const currentQueue = state.data?.queue || [];
-  const nextQueue = (body.queue || []).filter(
-    (q) => !state.pendingAnsweredNames.has(q.name)
-  );
-  if (currentQueue.length === 0 && nextQueue.length > 0) {
-    // Empty screen: auto live-load new candidates immediately without requiring a click.
-    state.data = {
-      ...body,
-      queue: nextQueue,
-      stats: {
-        ...(body.stats || {}),
-        waiting_count: Math.max(nextQueue.length, Number((body.stats || {}).waiting_count || 0)),
-      },
-    };
-    state.pendingRefresh = null;
-    state.pendingRefreshCount = 0;
-    state.focusedIndex = 0;
-    if (state.view !== "history") render(false);
-    else renderStats();
-    showToast(`${nextQueue.length} new name${nextQueue.length === 1 ? "" : "s"} ready`);
-    if (body.has_more) {
-      prefetchRemainingPages(state.project, nextQueue.length, myGen);
-    }
-    return;
-  }
-  if (state.data && body.stats) {
-    const serverWaiting = Math.max(0, Number(body.stats.waiting_count || 0) - state.pendingAnsweredNames.size);
-    state.data.stats = {
-      ...body.stats,
-      waiting_count: serverWaiting,
-    };
-  }
-  const changes = _countQueueDelta(currentQueue, nextQueue);
-  if (changes > 0) {
-    state.pendingRefresh = body;
-    state.pendingRefreshCount = changes;
-  }
-  renderStats();
+  state.data = { ...body, queue: stableQueue(state.data?.queue || [], body.queue || [], pendingNames()) };
+  clampFocus();
+  render(false);
 }
 
 function sendAnswer(name, action) {
@@ -740,7 +439,6 @@ function sendAnswer(name, action) {
   const note = (state.rowNotes[name] || "").trim();
   const reasons = Array.from(state.selectedReasons);
 
-  // Optimistic synchronous update (< 10ms)
   queue.splice(idx, 1);
   if (state.data.stats) {
     state.data.stats.waiting_count = Math.max(0, (state.data.stats.waiting_count || 0) - 1);
@@ -767,11 +465,11 @@ function sendAnswer(name, action) {
     undone: false,
   };
   state.undoStack.push(entry);
-  state.pendingAnsweredNames.add(name);
+  state.pendingAnsweredNames.add(`${entry.project}\0${name}`);
   state.inFlight += 1;
   const label = action === "like" ? "yes" : action;
   render(false);
-  showToast(`Saved "${name}" (${label}) · Z to undo`);
+  showToast(`Saving "${name}" (${label}) · Z to undo`);
 
   entry.savePromise = (async () => {
     try {
@@ -784,33 +482,29 @@ function sendAnswer(name, action) {
           action,
           reason_tags: reasons,
           feedback_note: note,
-          limit: 80,
         }),
       });
       const body = await res.json();
       if (!res.ok) {
-        state.pendingAnsweredNames.delete(name);
-        if (!entry.undone) {
-          queue.splice(Math.min(idx, queue.length), 0, item);
-          state.undoStack = state.undoStack.filter((e) => e !== entry);
-          showToast(body.error || `Failed to save "${name}"`);
-        }
+        state.pendingAnsweredNames.delete(`${entry.project}\0${name}`);
+        state.inFlight = Math.max(0, state.inFlight - 1);
+        entry.failed = true;
+        restoreFailedAnswer(entry);
+        showToast(body.error || `Failed to save "${name}"`);
         return;
       }
       entry.reviewId = body.recorded?.id || null;
-      state.pendingAnsweredNames.delete(name);
+      if (!entry.undone) showToast(`Saved "${name}" (${label}) · Z to undo`);
+      state.pendingAnsweredNames.delete(`${entry.project}\0${name}`);
       state.inFlight = Math.max(0, state.inFlight - 1);
-      if (!entry.undone) _reconcileServerData(body, myGen);
+      if (!entry.undone && entry.project === state.project) _reconcileServerData(body, myGen);
       else renderStats();
     } catch (_err) {
-      state.pendingAnsweredNames.delete(name);
+      state.pendingAnsweredNames.delete(`${entry.project}\0${name}`);
       state.inFlight = Math.max(0, state.inFlight - 1);
-      if (!entry.undone) {
-        state.data.queue.splice(Math.min(idx, state.data.queue.length), 0, item);
-        state.undoStack = state.undoStack.filter((e) => e !== entry);
-        showToast(`Network error saving "${name}"`);
-        render(false);
-      }
+      entry.failed = true;
+      restoreFailedAnswer(entry);
+      showToast(`Network error saving "${name}"`);
     }
   })();
 }
@@ -828,10 +522,9 @@ function undoLast() {
 
   const entry = state.undoStack.splice(stackIdx, 1)[0];
   entry.undone = true;
-  state.pendingAnsweredNames.delete(entry.item.name);
+  state.pendingAnsweredNames.delete(`${entry.project}\0${entry.item.name}`);
   const myGen = ++state.syncGeneration;
 
-  // Optimistic synchronous restore (< 10ms)
   const queue = state.data.queue || [];
   if (!queue.some((q) => q.name === entry.item.name)) {
     const insertAt = Math.min(entry.index, queue.length);
@@ -845,11 +538,12 @@ function undoLast() {
   }
   state.inFlight += 1;
   render(true);
-  showToast(`Undid "${entry.item.name}"`);
+  showToast(`Undoing "${entry.item.name}"…`);
 
   (async () => {
     try {
       if (entry.savePromise) await entry.savePromise;
+      if (entry.failed) { state.inFlight = Math.max(0, state.inFlight - 1); renderStats(); return; }
       const res = await fetch(api("/api/undo"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -858,45 +552,39 @@ function undoLast() {
           review_id: entry.reviewId,
           name: entry.item.name,
           restore_stage_status: entry.item.stage_status || "verified_clean",
-          limit: 80,
         }),
       });
       const body = await res.json();
       state.inFlight = Math.max(0, state.inFlight - 1);
       if (!res.ok) {
         showToast(body.error || "Undo failed on server");
-        await loadQueue();
+        restoreFailedUndo(entry);
         return;
       }
       _reconcileServerData(body, myGen);
+      showToast(`Undid "${entry.item.name}"`);
     } catch (_err) {
       state.inFlight = Math.max(0, state.inFlight - 1);
       showToast("Network error during undo");
-      renderStats();
+      restoreFailedUndo(entry);
     }
   })();
 }
 
 document.getElementById("btnUndo").onclick = () => undoLast();
-document.getElementById("btnRefreshRanking").onclick = () => applyPendingRefresh();
-
-let _pollTicks = 0;
-setInterval(async () => {
-  if (!state.project || state.inFlight > 0 || document.hidden) return;
-  _pollTicks += 1;
-  const isEmpty = (state.data?.queue || []).length === 0;
-  if (!isEmpty && _pollTicks % 6 !== 0) return;
-  try {
-    const res = await fetch(
-      api(`/api/queue?project=${encodeURIComponent(state.project)}&offset=0&limit=30`)
-    );
-    if (!res.ok) return;
-    const body = await res.json();
-    _reconcileServerData(body, state.syncGeneration);
-  } catch (_err) {
-    // Ignore transient poll errors
-  }
-}, 5000);
+document.getElementById("projectSelect").onchange = (event) => {
+  state.project = event.target.value;
+  const url = new URL(location.href);
+  url.searchParams.set("project", state.project);
+  window.history.replaceState({}, "", url);
+  loadQueue();
+};
+document.getElementById("btnFiltered").onclick = (event) => {
+  state.includeFiltered = !state.includeFiltered;
+  event.target.setAttribute("aria-pressed", String(state.includeFiltered));
+  event.target.textContent = state.includeFiltered ? "Hide filtered names" : "Show filtered names";
+  loadQueue();
+};
 
 document.querySelectorAll(".tab").forEach((t) => {
   t.onclick = () => {
@@ -939,12 +627,6 @@ document.addEventListener("keydown", (e) => {
     return;
   }
 
-  if (k === "r") {
-    e.preventDefault();
-    if (state.pendingRefresh) applyPendingRefresh();
-    else loadQueue();
-    return;
-  }
 
   if (state.view === "history" || state.view === "candidates") return;
   const queue = state.data?.queue || [];
@@ -991,10 +673,22 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-(async () => {
-  await loadProjects();
-  await loadQueue();
-})();
-</script>
-</body>
-</html>
+const live = createLiveClient({
+  ...__LIVE_OPTIONS__,
+  base: BASE,
+  onChange(view) {
+    if (view.data && view.data !== state.snapshot) {
+      state.snapshot = view.data;
+      selectProject();
+      if (state.inFlight === 0) applySnapshot();
+    }
+    drawAge(view);
+  },
+});
+function drawAge(view = live.state()) {
+  document.getElementById("liveStatus").textContent =
+    `${view.stale ? "Stale · " : ""}${formatAge(view.ageSeconds)} · ${view.mode}`;
+}
+attachPullToRefresh({ refresh: () => live.refresh() });
+setInterval(() => drawAge(), 1000);
+live.start();

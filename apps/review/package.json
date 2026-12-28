@@ -1,0 +1,11 @@
+{
+  "name": "novel-name-review-web",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=20.19.0" },
+  "scripts": { "build": "vite build", "test": "vitest run" },
+  "dependencies": { "@tailnet-app-kit/core": "github:sergeiware/tailnet-app-kit#v0.3.2" },
+  "devDependencies": { "vite": "^7.3.8", "vitest": "^5.1.2" }
+}

@@ -12,7 +12,7 @@ from typing import Any
 import typer
 import yaml
 
-from naming_engine import adhoc, corpora, pipeline, review_queue, stage_cache, sweep, web_ui
+from naming_engine import adhoc, corpora, pipeline, review_queue, stage_cache, sweep
 from naming_engine.eval_suite import run_eval_suite
 from naming_engine.generators import list_generators
 from naming_engine.lexicon import WordNetUnavailableError
@@ -1537,7 +1537,7 @@ def cmd_recompute_stale(
 def cmd_serve(
     host: str = typer.Option("127.0.0.1", "--host", help="Bind host (private/loopback only)."),
     port: int = typer.Option(8525, "--port", help="Bind port."),
-    prefix: str = typer.Option("", "--prefix", help="Optional reverse-proxy path prefix."),
+    demo: bool = typer.Option(False, "--demo", help="Use a disposable review database."),
     project: str | None = typer.Option(None, "--project", "-p", help="Default project for loop."),
     with_loop: bool = typer.Option(
         False, "--with-loop", help="Run the continuous background sweep loop alongside the web UI."
@@ -1550,18 +1550,27 @@ def cmd_serve(
     schema: str | None = typer.Option(None, "--schema", help="Postgres schema name."),
 ) -> None:
     """Serve the live-ranked review queue web page and API."""
-    store = _storage(db, schema=schema)
-    typer.echo(f"Serving novel-name review queue on http://{host}:{port}{prefix or '/'}")
-    web_ui.serve_review_ui(
-        store,
+    from tempfile import TemporaryDirectory
+
+    try:
+        from review_app.server import demo_store, serve
+    except ImportError as exc:
+        raise typer.BadParameter("Install the review app: uv sync --project apps/review") from exc
+    if demo and (db or schema or with_loop):
+        raise typer.BadParameter("--demo cannot use --db, --schema, or --with-loop")
+    options = dict(
         host=host,
         port=port,
-        prefix=prefix,
         project_slug=project,
         with_loop=with_loop,
         min_buffer=min_buffer,
         interval_seconds=interval,
     )
+    if demo:
+        with TemporaryDirectory(prefix="review-demo-") as directory:
+            serve(demo_store(Path(directory)), **options)
+    else:
+        serve(_storage(db, schema=schema), **options)
 
 
 if __name__ == "__main__":
