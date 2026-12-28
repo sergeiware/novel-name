@@ -14,7 +14,7 @@ const snapshot = (names = ["kestrel", "caldera"]) => ({ projects: [{ slug: "demo
   empty: { ranked: queue([]), filtered: queue([]), candidates: [], history: [] },
 } });
 
-function boot({ installed = false, speech = false } = {}) {
+function boot({ installed = false, speech = false, search = "" } = {}) {
   const elements = new Map();
   const events = {};
   const sources = [];
@@ -71,9 +71,11 @@ function boot({ installed = false, speech = false } = {}) {
   }
   const utterances = [];
   world.utterances = utterances;
+  const address = { origin: "http://app.invalid", href: doc.baseURI + search };
+  world.address = address;
   const win = {
-    location: { pathname: "/novel-name/", search: "", href: doc.baseURI },
-    scrollY: 0, scrollTo() {}, history: { replaceState() {} },
+    location: { pathname: "/novel-name/", search, href: address.href },
+    scrollY: 0, scrollTo() {}, history: { replaceState(_state, _title, url) { address.href = String(url); } },
     matchMedia: () => ({ matches: installed }),
     addEventListener: doc.addEventListener, removeEventListener() {},
   };
@@ -89,7 +91,7 @@ function boot({ installed = false, speech = false } = {}) {
     }
     return new Response(JSON.stringify({ data: world.data, age_seconds: 0 }));
   };
-  runInNewContext(bundle, { SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } }, document: doc, window: win, location: { origin: "http://app.invalid", href: doc.baseURI }, navigator: { serviceWorker: { register: (...args) => registrations.push(args) } }, EventSource: Source, fetch, Response, URL, URLSearchParams, Date, Set, Map, setInterval, clearInterval, setTimeout, clearTimeout, console });
+  runInNewContext(bundle, { SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } }, document: doc, window: win, location: address, navigator: { serviceWorker: { register: (...args) => registrations.push(args) } }, EventSource: Source, fetch, Response, URL, URLSearchParams, Date, Set, Map, setInterval, clearInterval, setTimeout, clearTimeout, console });
   world.push = (data = world.data) => { world.data = data; sources.at(-1).emit("state", { data, age_seconds: 0 }); };
   world.open = () => sources.at(-1).emit("open");
   world.html = () => get("mainView").innerHTML;
@@ -127,6 +129,38 @@ it("changes projects, toggles filtered names, and reaches all tabs and the empty
   page.get("projectSelect").onchange({ target: { value: "empty" } });
   page.tabs[0].onclick();
   expect(page.html()).toContain("New names are being checked");
+});
+
+it("keeps the open tab and the filtered names in the address and opens them again", () => {
+  const page = boot(); page.push();
+  page.tabs[2].onclick();
+  page.get("btnFiltered").onclick();
+  expect(new URL(page.address.href).search).toBe("?view=focus&filtered=1");
+  page.tabs[0].onclick();
+  page.get("btnFiltered").onclick();
+  expect(new URL(page.address.href).search).toBe("");
+
+  const again = boot({ search: "?view=history&filtered=1" });
+  expect(again.tabs.map((tab) => tab["aria-selected"])).toEqual(["false", "false", "false", "true"]);
+  expect(again.get("btnFiltered").textContent).toBe("Hide filtered names");
+  again.push();
+  again.tabs[0].onclick();
+  expect(again.html()).toContain("unjudged");
+  const unknown = boot({ search: "?view=nothing" });
+  expect(unknown.tabs[0]["aria-selected"]).toBe("true");
+});
+
+it("says that it is busy until names arrive or the connection is lost", async () => {
+  expect(html).toContain('<main id="mainView" aria-busy="true">');
+  const page = boot(); page.push();
+  expect(page.get("mainView")["aria-busy"]).toBe("false");
+  const lost = boot();
+  lost.fails = true;
+  lost.sources.at(-1).emit("error");
+  expect(lost.get("mainView")["aria-busy"]).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(15000);
+  expect(lost.get("liveStatus").textContent).toBe("Offline, nothing loaded yet");
+  expect(lost.get("mainView")["aria-busy"]).toBe("false");
 });
 
 it("saves a keyboard verdict immediately and undoes it through the real handlers", async () => {
