@@ -68,7 +68,9 @@ def _make_touch_icon_png(size: int = 180) -> bytes:
     )
 
 
-APPLE_TOUCH_ICON_PNG = _make_touch_icon_png()
+APPLE_TOUCH_ICON_PNG = _make_touch_icon_png(180)
+ICON_192_PNG = _make_touch_icon_png(192)
+ICON_512_PNG = _make_touch_icon_png(512)
 
 
 def _load_html_page(prefix: str = "") -> str:
@@ -245,6 +247,18 @@ def create_review_server(
                     "sizes": "180x180",
                     "type": "image/png",
                 },
+                {
+                    "src": f"{clean_prefix}/icon-192.png",
+                    "sizes": "192x192",
+                    "type": "image/png",
+                    "purpose": "any maskable",
+                },
+                {
+                    "src": f"{clean_prefix}/icon-512.png",
+                    "sizes": "512x512",
+                    "type": "image/png",
+                    "purpose": "any maskable",
+                },
             ],
         }
     ).encode("utf-8")
@@ -295,6 +309,12 @@ def create_review_server(
                 return
             if route == "/apple-touch-icon.png":
                 self._send_bytes(APPLE_TOUCH_ICON_PNG, "image/png")
+                return
+            if route == "/icon-192.png":
+                self._send_bytes(ICON_192_PNG, "image/png")
+                return
+            if route == "/icon-512.png":
+                self._send_bytes(ICON_512_PNG, "image/png")
                 return
             if route == "/manifest.webmanifest":
                 self._send_bytes(manifest_json, "application/manifest+json; charset=utf-8")
