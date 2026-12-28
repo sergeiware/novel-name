@@ -1,0 +1,18 @@
+[package]
+name = "flok"
+version = "0.1.0"
+edition = "2021"
+description = "Deterministic worker-group lane allocator and member validator"
+license = "MIT"
+repository = "https://github.com/sergeiware/novel-name"
+readme = "README.md"
+keywords = ["scheduler", "lanes", "workers", "cli", "grouping"]
+categories = ["command-line-utilities"]
+
+[lib]
+name = "flok"
+path = "src/lib.rs"
+
+[[bin]]
+name = "flok"
+path = "src/main.rs"

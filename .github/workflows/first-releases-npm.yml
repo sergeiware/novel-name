@@ -1,0 +1,35 @@
+name: First releases (npm)
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Package to publish on npm
+        required: true
+        type: choice
+        options: [binto, gravion, magist, mezzi, novel-name]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PACKAGE: ${{ inputs.package }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Upgrade npm for OIDC trusted publishing
+        run: npm install -g npm@latest
+      - name: Test and publish
+        working-directory: first-releases/npm/${{ inputs.package }}
+        run: |
+          npm test
+          npm publish --provenance --access public

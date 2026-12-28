@@ -1,0 +1,37 @@
+{
+  "name": "magist",
+  "version": "0.0.1",
+  "description": "Terminal task board reader for Beads JSONL issue exports.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "bin": {
+    "magist": "./bin/magist.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "beads",
+    "issues",
+    "tasks",
+    "cli",
+    "board"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sergeiware/magist.git"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
