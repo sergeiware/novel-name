@@ -12,7 +12,7 @@ from typing import Any
 import typer
 import yaml
 
-from naming_engine import adhoc, pipeline, review_queue, web_ui
+from naming_engine import adhoc, pipeline, review_queue, sweep, web_ui
 from naming_engine.eval_suite import run_eval_suite
 from naming_engine.generators import list_generators
 from naming_engine.lexicon import WordNetUnavailableError
@@ -971,6 +971,171 @@ def cmd_plugins() -> None:
         "profiles": available_profiles(),
     }
     typer.echo(json.dumps(payload, indent=2))
+
+
+@app.command("sync-indexes")
+def cmd_sync_indexes(
+    force: bool = typer.Option(
+        False, "--force", help="Force refresh even if daily snapshot is fresh."
+    ),
+    no_crates: bool = typer.Option(False, "--no-crates", help="Skip crates.io index snapshot."),
+    no_frequency: bool = typer.Option(
+        False, "--no-frequency", help="Skip English frequency snapshot."
+    ),
+    cache_dir: Path | None = typer.Option(
+        None, "--cache-dir", help="Override local snapshot cache dir."
+    ),
+) -> None:
+    """Refresh daily local registry snapshots (PyPI /simple/, crates.io, Homebrew, frequency)."""
+    payload = _run(
+        lambda: sweep.sync_local_indexes(
+            cache_dir=cache_dir,
+            force=force,
+            include_crates=not no_crates,
+            include_frequency=not no_frequency,
+        )
+    )
+    typer.echo(json.dumps(payload, indent=2))
+
+
+@app.command("sweep")
+def cmd_sweep(
+    project: str = typer.Option(
+        ..., "--project", "-p", help="Project slug (auto-created if missing)."
+    ),
+    profile: str = typer.Option(
+        "oss-creative", "--profile", help="Domain profile when creating a project."
+    ),
+    verify_limit: int = typer.Option(
+        60, "--verify-limit", help="Max local survivors to network-verify per run."
+    ),
+    target_survivors: int = typer.Option(
+        20, "--target-survivors", "-n", help="Max verified survivors to return."
+    ),
+    max_words: int | None = typer.Option(
+        None, "--max-words", help="Max corpus words to scan in this run."
+    ),
+    max_length: int = typer.Option(7, "--max-length", help="Maximum character length (hard gate)."),
+    max_syllables: int | None = typer.Option(
+        None, "--max-syllables", help="Maximum syllable count (hard gate; default from profile)."
+    ),
+    owned_names_file: Path | None = typer.Option(
+        None, "--owned-names-file", help="Private local file listing owned names to avoid."
+    ),
+    words_file: Path | None = typer.Option(
+        None, "--words-file", help="Optional fixed word list file (one word per line)."
+    ),
+    surfaces: str | None = typer.Option(
+        None, "--surfaces", help="Comma-separated verification surfaces override."
+    ),
+    reset_cursor: bool = typer.Option(
+        False, "--reset-cursor", help="Restart sweep from corpus index 0."
+    ),
+    no_sync_indexes: bool = typer.Option(
+        False,
+        "--no-sync-indexes",
+        help="Use existing local snapshots without refreshing over network.",
+    ),
+    no_dictation: bool = typer.Option(
+        False, "--no-dictation", help="Skip Piper/Whisper dictation verification."
+    ),
+    cache_dir: Path | None = typer.Option(
+        None, "--cache-dir", help="Override local snapshot cache dir."
+    ),
+    json_output: bool = typer.Option(
+        False, "--json", help="Print full sweep report and receipts as JSON."
+    ),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+) -> None:
+    """Resumable industrial sweep over 50k+ words with snapshots, gates, and receipts."""
+    words_override = (
+        [
+            line.strip()
+            for line in words_file.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        if words_file is not None
+        else None
+    )
+    surf_list = [s.strip() for s in surfaces.split(",") if s.strip()] if surfaces else None
+    payload = _run(
+        lambda: sweep.run_industrial_sweep(
+            _storage(db),
+            project,
+            profile_name=profile,
+            words_override=words_override,
+            cache_dir=cache_dir,
+            sync_indexes=not no_sync_indexes,
+            verify_batch_limit=verify_limit,
+            target_survivors=target_survivors,
+            max_words_per_run=max_words,
+            reset_cursor=reset_cursor,
+            surfaces=surf_list,
+            run_dictation=not no_dictation,
+            max_length=max_length,
+            max_syllables=max_syllables,
+            owned_names_file=owned_names_file,
+        )
+    )
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    cur = payload["cursor"]
+    typer.echo(
+        f"Sweep for {project} ({payload['profile']}): scanned {payload['scanned']} "
+        f"(cursor {cur['start']}..{cur['end']}/{cur['corpus_size']}), "
+        f"local={payload['local_survivors']}, verified={len(payload['survivors'])}."
+    )
+    if payload["survivors"]:
+        typer.echo(f"{'NAME':<14} {'COMP':>6} {'QUAL':>6} {'DICT':>6}  RECEIPT SURFACES")
+        for s in payload["survivors"]:
+            ver = s["receipt"]["stages"]["verification"]
+            surf_summary = ", ".join(f"{k}={v['status']}" for k, v in ver.items())
+            typer.echo(
+                f"{s['name']:<14} {s['composite_score']:>6.1f} {s['quality_score']:>6.1f} "
+                f"{s['dictation_score']:>6.1f}  {surf_summary}"
+            )
+
+
+@app.command("verified-survivors")
+def cmd_verified_survivors(
+    project: str = typer.Option(..., "--project", "-p", help="Project slug."),
+    limit: int = typer.Option(25, "--limit", "-n", help="Max verified survivors to display."),
+    max_length: int = typer.Option(7, "--max-length", help="Maximum character length."),
+    owned_names_file: Path | None = typer.Option(
+        None, "--owned-names-file", help="Private local file listing owned names to avoid."
+    ),
+    no_dictation: bool = typer.Option(
+        False, "--no-dictation", help="Do not require dictation pass."
+    ),
+    json_output: bool = typer.Option(
+        False, "--json", help="Print survivors with full receipts as JSON."
+    ),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+) -> None:
+    """List only candidates that passed every pipeline stage, each with its stage receipt."""
+    owned = sweep.load_owned_names(owned_names_file)
+    payload = _run(
+        lambda: sweep.build_verified_survivors(
+            _storage(db),
+            project,
+            limit=limit,
+            require_dictation=not no_dictation,
+            max_length=max_length,
+            owned_names=owned,
+        )
+    )
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    typer.echo(
+        f"Verified survivors for {project} ({payload['profile']}): "
+        f"{len(payload['survivors'])} passed, {payload['excluded_count']} excluded."
+    )
+    for s in payload["survivors"]:
+        ver = s["receipt"]["stages"]["verification"]
+        surf_summary = ", ".join(f"{k}={v['status']}" for k, v in ver.items())
+        typer.echo(f"  {s['name']:<14} score={s['composite_score']:.1f}  [{surf_summary}]")
 
 
 @app.command("mcp")
