@@ -477,6 +477,97 @@ def undo_answer(
     return {"undone": deleted, **after}
 
 
+def get_shortlist_candidates(
+    store: StorageAdapter,
+    project_slug: str,
+    *,
+    limit: int = 200,
+) -> dict[str, Any]:
+    """Return every valid, non-rejected liked/shortlisted/maybe candidate for comparison."""
+    project = store.get_project(project_slug)
+    if project is None:
+        raise ValueError(f"Unknown project: {project_slug!r}")
+
+    project_id = project["id"]
+    profile = load_profile(project["domain_profile"])
+    required_surfaces = profile.profile_surfaces() or ["pypi", "npm", "crates", "github"]
+
+    reviews = store.list_reviews(project_id)
+    latest_by_norm: dict[str, dict[str, Any]] = {}
+    for rev in reviews:
+        norm = str(rev.get("normalized_name") or "").strip().lower()
+        if norm and norm not in latest_by_norm:
+            latest_by_norm[norm] = rev
+
+    positive_revs = [
+        rev
+        for rev in latest_by_norm.values()
+        if str(rev.get("verdict") or "").strip().lower() in POSITIVE_VERDICTS
+    ]
+    if not positive_revs:
+        return {"project": project_slug, "count": 0, "candidates": []}
+
+    cands_by_id = {c["id"]: c for c in store.list_candidates(project_id)}
+    cand_ids = [str(r["candidate_id"]) for r in positive_revs if r.get("candidate_id")]
+    norms = [str(r["normalized_name"]).strip().lower() for r in positive_revs]
+    collisions_map = store.get_collisions_by_names(norms)
+    dictation_map = store.get_dictation_by_candidates(set(cand_ids))
+    evals_map = store.get_latest_evaluations(cand_ids)
+
+    tier_order = {"locked": 0, "liked": 1, "like": 1, "shortlisted": 2, "shortlist": 2, "maybe": 3}
+    items: list[dict[str, Any]] = []
+    for rev in positive_revs:
+        norm = str(rev["normalized_name"]).strip().lower()
+        cid = str(rev.get("candidate_id") or "")
+        cand = cands_by_id.get(cid) or {}
+        colls = collisions_map.get(norm, {})
+        if _has_blocking_collision(colls, required_surfaces):
+            continue
+        eval_info = evals_map.get(cid) or {}
+        rationale = str(eval_info.get("rationale") or "").strip()
+        meta = cand.get("generation_meta") or {}
+        meaning, origin, domain = _extract_meaning_and_origin(meta, rationale)
+        receipts = {
+            surface: {
+                "status": info.get("status", "unknown"),
+                "url": (info.get("evidence") or {}).get("url")
+                if isinstance(info.get("evidence"), dict)
+                else None,
+            }
+            for surface, info in sorted(colls.items())
+        }
+        verdict = str(rev.get("verdict") or "").strip().lower()
+        items.append(
+            {
+                "id": cid,
+                "name": str(rev.get("name") or cand.get("name") or norm),
+                "normalized_name": norm,
+                "verdict": verdict,
+                "reviewed_at": rev.get("reviewed_at"),
+                "feedback_note": str(rev.get("feedback_note") or ""),
+                "reason_tags": list(rev.get("reason_tags") or []),
+                "length": len(str(rev.get("name") or norm)),
+                "syllables": int(
+                    meta.get("syllables") or estimate_syllables(str(rev.get("name") or norm))
+                ),
+                "meaning": meaning,
+                "origin": origin,
+                "domain": domain,
+                "rationale": rationale,
+                "receipts": receipts,
+                "dictation": dictation_map.get(cid) or {"status": "not_tested"},
+                "stage_status": str(cand.get("stage_status") or ""),
+                "_tier": tier_order.get(verdict, 9),
+            }
+        )
+
+    items.sort(key=lambda x: (x["_tier"], x["normalized_name"]))
+    for item in items:
+        item.pop("_tier", None)
+    visible = items[:limit] if limit > 0 else items
+    return {"project": project_slug, "count": len(items), "candidates": visible}
+
+
 def list_projects_summary(store: StorageAdapter) -> list[dict[str, Any]]:
     projects = store.list_projects()
     summary: list[dict[str, Any]] = []

@@ -248,6 +248,28 @@ def test_review_web_server_api_and_prefix_routing(tmp_path: Path) -> None:
             assert undone["undone"]["restored_stage_status"] == "verified_clean"
             assert undone["stats"]["waiting_count"] == 6
             assert any(item["name"] == top_name for item in undone["queue"])
+
+        like_req = Request(
+            f"{base}/api/answer",
+            data=json.dumps(
+                {
+                    "project": "demo-proj",
+                    "name": top_name,
+                    "action": "yes",
+                    "reason_tags": [],
+                    "feedback_note": "strong contender",
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(like_req) as resp:
+            assert resp.status == 200
+        with urlopen(f"{base}/api/candidates?project=demo-proj") as resp:
+            cands_body = json.loads(resp.read().decode())
+            assert cands_body["count"] == 1
+            assert cands_body["candidates"][0]["name"] == top_name
+            assert cands_body["candidates"][0]["feedback_note"] == "strong contender"
     finally:
         server.shutdown()
         server.server_close()

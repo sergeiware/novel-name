@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from functools import cache, lru_cache
 
 import cmudict
@@ -10,6 +11,7 @@ import wn
 from wn.morphy import Morphy
 
 wn.config.allow_multithreading = True
+_WN_LOCK = threading.RLock()
 
 DEFAULT_LEXICON = "oewn:2024"
 MIN_COMPOUND_PART = 3
@@ -46,18 +48,23 @@ def cmu_entries() -> dict[str, list[list[str]]]:
 @lru_cache(maxsize=1)
 def lemmas() -> frozenset[str]:
     """Single lowercase words in WordNet, which leaves out proper nouns."""
-    return frozenset(w for w in english().lemmas() if w.islower() and w.isalpha() and w.isascii())
+    with _WN_LOCK:
+        return frozenset(
+            w for w in english().lemmas() if w.islower() and w.isalpha() and w.isascii()
+        )
 
 
 @lru_cache(maxsize=1)
 def _morphy() -> Morphy:
-    return Morphy(english())
+    with _WN_LOCK:
+        return Morphy(english())
 
 
 @cache
 def base_forms(word: str) -> frozenset[str]:
     """Dictionary forms this word may be an inflection of, by spelling alone."""
-    return frozenset(b for found in _morphy()(word).values() for b in found if b != word)
+    with _WN_LOCK:
+        return frozenset(b for found in _morphy()(word).values() for b in found if b != word)
 
 
 @cache
@@ -101,27 +108,30 @@ def _is_compound(word: str, left: str, right: str) -> bool:
         return any(a + b in whole for a in _phones(left) for b in _phones(right))
     if min(len(left), len(right)) > MIN_COMPOUND_PART:
         return True
-    text = " ".join(s.definition() or "" for s in english().synsets(word)).lower()
+    with _WN_LOCK:
+        text = " ".join(s.definition() or "" for s in english().synsets(word)).lower()
     return any(re.search(rf"\b{part}\b", text) for part in (left, right))
 
 
 @cache
 def is_pure_adjective(word: str) -> bool:
     """True when WordNet lists the word only as an adjective (no noun or verb senses)."""
-    entries = [w for w in english().words(word) if w.lemma() == word]
-    if not entries:
-        return False
-    pos = {w.pos for w in entries}
+    with _WN_LOCK:
+        entries = [w for w in english().words(word) if w.lemma() == word]
+        if not entries:
+            return False
+        pos = {w.pos for w in entries}
     return bool(pos) and pos <= {"a", "s"}
 
 
 @cache
 def is_pure_verb(word: str) -> bool:
     """True when WordNet lists the word only as a verb (no noun senses)."""
-    entries = [w for w in english().words(word) if w.lemma() == word]
-    if not entries:
-        return False
-    pos = {w.pos for w in entries}
+    with _WN_LOCK:
+        entries = [w for w in english().words(word) if w.lemma() == word]
+        if not entries:
+            return False
+        pos = {w.pos for w in entries}
     return pos == {"v"}
 
 
