@@ -252,6 +252,7 @@ def test_resumable_sweep_rejections_dictation_and_receipts(tmp_path: Path) -> No
         "crates": _FakeVerifier("crates", {"takencrate"}),
         "pypi": _FakeVerifier("pypi", {"takenpkg"}),
         "github": _FakeVerifier("github", set()),
+        "web_brand": _FakeVerifier("web_brand", set()),
     }
 
     def fake_dictation(names: list[str], settings: dict) -> list[DictationResult]:
@@ -312,7 +313,13 @@ def test_resumable_sweep_rejections_dictation_and_receipts(tmp_path: Path) -> No
     receipt = first["survivors"][0]["receipt"]
     assert receipt["generator"] == "industrial_sweep"
     assert receipt["stages"]["local_gates"]["passed"] is True
-    assert set(receipt["stages"]["verification"].keys()) == {"homebrew", "crates", "pypi", "github"}
+    assert set(receipt["stages"]["verification"].keys()) == {
+        "homebrew",
+        "crates",
+        "pypi",
+        "github",
+        "web_brand",
+    }
     assert receipt["stages"]["dictation"]["status"] == "passed"
 
     # Run 2: resume automatically from cursor=9 and pick up "locus".
@@ -357,6 +364,7 @@ def test_cli_sweep_and_survivors_entry_points(
         "crates": _FakeVerifier("crates", set()),
         "pypi": _FakeVerifier("pypi", {"takenword"}),
         "github": _FakeVerifier("github", set()),
+        "web_brand": _FakeVerifier("web_brand", set()),
     }
     orig_runner = sweep_mod.AsyncVerificationRunner
 

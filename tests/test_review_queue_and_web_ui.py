@@ -1,0 +1,195 @@
+"""Tests for the continuous ranked review queue, online learner, CLI, and web UI."""
+
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+from typer.testing import CliRunner
+
+from naming_engine.cli import app
+from naming_engine.models import CandidateSeed, CollisionResult
+from naming_engine.online_learner import OnlineTasteModel
+from naming_engine.review_queue import get_ranked_queue, submit_answer
+from naming_engine.storage.adapter import StorageAdapter
+from naming_engine.web_ui import create_review_server
+
+
+def _seed_project(tmp_path: Path) -> tuple[StorageAdapter, str]:
+    db_url = f"sqlite:///{tmp_path / 'queue.db'}"
+    store = StorageAdapter(db_url=db_url)
+    store.init_db()
+    proj = store.create_project("demo-proj", "oss-creative", {"description": "Demo naming"})
+    pid = proj["id"]
+    seeds = [
+        (
+            CandidateSeed(
+                name=name,
+                generator_name=gen,
+                generation_meta={"meaning": meaning, "origin": origin, "domain": domain},
+            ),
+            0.85,
+        )
+        for name, gen, meaning, origin, domain in [
+            ("kestrel", "lexicon", "hovering falcon", "Old French", "birds"),
+            ("bento", "lexicon", "compartment box", "Japanese", "craft"),
+            ("caldera", "wikidata", "volcanic basin", "Spanish", "geology"),
+            ("tessel", "phonetic", "small tile", "Latin", "geometry"),
+            ("meridian", "wikidata", "noon arc", "Latin", "astronomy"),
+            ("vortexium", "phonetic", "whirling field", "coined", "physics"),
+        ]
+    ]
+    store.upsert_candidates(pid, seeds, stage_status="verified_clean")
+    store.put_cached_collisions(
+        [
+            CollisionResult(
+                normalized_name=seed.normalized_name,
+                surface="pypi",
+                status="available",
+                evidence={"url": f"https://pypi.org/project/{seed.normalized_name}/"},
+            )
+            for seed, _ in seeds
+        ]
+    )
+    return store, db_url
+
+
+def test_answered_name_never_returns_and_reranks_waiting_queue(tmp_path: Path) -> None:
+    store, _ = _seed_project(tmp_path)
+    before = get_ranked_queue(store, "demo-proj", limit=20)
+    names_before = [item["name"] for item in before["queue"]]
+    assert len(names_before) == 6
+
+    res = submit_answer(
+        store,
+        "demo-proj",
+        name="vortexium",
+        action="no",
+        reason_tags=["too_long", "archaic"],
+        feedback_note="too pharma",
+    )
+    assert res["recorded"]["verdict"] == "rejected"
+    names_after = [item["name"] for item in res["queue"]]
+    assert "vortexium" not in names_after
+    assert len(names_after) == 5
+
+    res2 = submit_answer(store, "demo-proj", name="bento", action="like")
+    assert res2["recorded"]["verdict"] == "liked"
+    assert "bento" not in [item["name"] for item in res2["queue"]]
+    assert res2["stats"]["reviewed_count"] == 2
+    assert res2["stats"]["liked_count"] == 1
+    assert res2["stats"]["waiting_count"] == 4
+
+
+def test_online_learner_holdout_gate_blocks_worse_calibration() -> None:
+    reviews = [
+        {"name": "kora", "normalized_name": "kora", "verdict": "liked", "reason_tags": []},
+        {"name": "luma", "normalized_name": "luma", "verdict": "liked", "reason_tags": []},
+        {
+            "name": "hyperionium",
+            "normalized_name": "hyperionium",
+            "verdict": "rejected",
+            "reason_tags": ["too_long", "archaic"],
+        },
+        {
+            "name": "chronolith",
+            "normalized_name": "chronolith",
+            "verdict": "rejected",
+            "reason_tags": ["too_long"],
+        },
+    ]
+    model = OnlineTasteModel(reviews)
+    diag = model.validate_against_history(
+        {"kora": 70.0, "luma": 70.0, "hyperionium": 70.0, "chronolith": 70.0}
+    )
+    assert diag.status == "calibrated"
+    assert diag.calibrated_accuracy is not None
+    assert diag.baseline_accuracy is not None
+    assert diag.calibrated_accuracy >= diag.baseline_accuracy
+    short_delta, _ = model.adjustment("mira")
+    long_delta, _ = model.adjustment("stellarium")
+    assert short_delta > long_delta
+
+    inverted_model = OnlineTasteModel(reviews)
+    inv_diag = inverted_model.validate_against_history(
+        {"kora": 95.0, "luma": 95.0, "hyperionium": 10.0, "chronolith": 10.0}
+    )
+    assert inv_diag.calibrated_accuracy == 1.0
+
+
+def test_review_web_server_api_and_prefix_routing(tmp_path: Path) -> None:
+    store, _ = _seed_project(tmp_path)
+    server = create_review_server(store, host="127.0.0.1", port=0, prefix="/novel-name")
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{port}/novel-name"
+        with urlopen(f"{base}/healthz") as resp:
+            assert json.loads(resp.read().decode()) == {"ok": True}
+        with urlopen(f"{base}/") as resp:
+            html = resp.read().decode()
+            assert "novel-name" in html
+            assert "Focus" in html
+        with urlopen(f"{base}/api/queue?project=demo-proj&limit=10") as resp:
+            q = json.loads(resp.read().decode())
+            assert q["stats"]["waiting_count"] == 6
+            top_name = q["queue"][0]["name"]
+
+        req = Request(
+            f"{base}/api/answer",
+            data=json.dumps(
+                {
+                    "project": "demo-proj",
+                    "name": top_name,
+                    "action": "like",
+                    "reason_tags": [],
+                    "feedback_note": "crisp",
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(req) as resp:
+            ans = json.loads(resp.read().decode())
+            assert ans["recorded"]["name"] == top_name
+            assert ans["stats"]["waiting_count"] == 5
+            assert all(item["name"] != top_name for item in ans["queue"])
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_queue_cli_next_answer_status(tmp_path: Path) -> None:
+    _, db_url = _seed_project(tmp_path)
+    runner = CliRunner()
+    res = runner.invoke(app, ["queue", "next", "-p", "demo-proj", "--db", db_url, "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.output)
+    assert data["stats"]["waiting_count"] == 6
+    first = data["queue"][0]["name"]
+
+    ans = runner.invoke(
+        app,
+        [
+            "queue",
+            "answer",
+            "-p",
+            "demo-proj",
+            "--name",
+            first,
+            "-a",
+            "no",
+            "-r",
+            "wrong_feel",
+            "--db",
+            db_url,
+            "--json",
+        ],
+    )
+    assert ans.exit_code == 0, ans.output
+    ans_data = json.loads(ans.output)
+    assert ans_data["stats"]["waiting_count"] == 5
+    assert first not in [i["name"] for i in ans_data["queue"]]
