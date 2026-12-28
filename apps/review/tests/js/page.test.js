@@ -242,8 +242,8 @@ it("caps failed-read backoff at the declaration's maximum", async () => {
 
 it("selects each ranked row with a native button and leaves button activation to the browser", async () => {
   const page = boot(); page.push();
-  expect(page.html()).toMatch(/<button[^>]*aria-pressed="true"[^>]*data-select-index="0"[^>]*>kestrel<\/button>/);
-  expect(page.html()).toMatch(/<button[^>]*aria-pressed="false"[^>]*data-select-index="1"[^>]*>caldera<\/button>/);
+  expect(page.html()).toMatch(/<button[^>]*aria-current="true"[^>]*data-select-index="0"[^>]*>kestrel<\/button>/);
+  expect(page.html()).toMatch(/<button[^>]*aria-current="false"[^>]*data-select-index="1"[^>]*>caldera<\/button>/);
   const buttons = page.get("mainView").querySelectorAll("[data-select-index]");
   for (const key of [" ", "Enter"]) {
     const preventDefault = vi.fn();
@@ -296,7 +296,7 @@ it("reports unavailable speech in plain language", () => {
 it("describes live, polling, offline and initial status without machine words", async () => {
   const page = boot();
   await vi.advanceTimersByTimeAsync(1000);
-  expect(page.get("liveStatus").textContent).toBe("Connecting, no data yet");
+  expect(page.get("liveStatus").textContent).toBe("Loading names…");
   page.open(); page.push();
   await vi.advanceTimersByTimeAsync(10000);
   expect(page.get("liveStatus").textContent).toBe("Live, updated 10 s ago");

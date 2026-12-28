@@ -276,7 +276,7 @@ function renderList(scrollToFocused = false) {
       <div class="list-main">
         <div class="list-title">
           <span class="pill">#${item.rank}</span>
-          <button type="button" class="list-name" aria-pressed="${isFocused}" data-select-index="${idx}">${esc(item.name)}</button>
+          <button type="button" class="list-name" aria-current="${isFocused}" data-select-index="${idx}">${esc(item.name)}</button>
           ${deltaHtml(item.rank_delta)}
           <button type="button" class="btn-sm" data-speak="${esc(item.name)}" aria-label="Listen to ${esc(item.name)}" title="Listen (Space)">🔊</button>
           <span class="pill">${item.queue_score.toFixed(1)}</span>
@@ -342,7 +342,7 @@ function updateListFocusClasses(scrollIntoView = true) {
     const idx = Number(row.dataset.index);
     const active = idx === state.focusedIndex;
     row.classList.toggle("focused", active);
-    row.querySelector("[data-select-index]").setAttribute("aria-pressed", String(active));
+    row.querySelector("[data-select-index]").setAttribute("aria-current", String(active));
     row.dataset.focused = active ? "true" : "false";
     if (active && scrollIntoView) {
       row.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -727,8 +727,9 @@ const live = createLiveClient({
 function drawAge(view = live.state()) {
   const status = view.stale ? "Offline" : view.mode === "sse" ? "Live" :
     view.mode === "poll" ? `Checking every ${__LIVE_OPTIONS__.pollIntervalSeconds} s` : "Connecting";
-  const age = view.ageSeconds == null ? "no data yet" : `updated ${formatAge(view.ageSeconds)}`;
-  document.getElementById("liveStatus").textContent = `${status}, ${age}`;
+  document.getElementById("liveStatus").textContent = view.ageSeconds == null
+    ? (view.stale ? "Offline, nothing loaded yet" : "Loading names…")
+    : `${status}, updated ${formatAge(view.ageSeconds)}`;
 }
 attachPullToRefresh({ refresh: () => live.refresh() });
 setInterval(() => drawAge(), 1000);
