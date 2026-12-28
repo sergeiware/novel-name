@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from threading import Event
 from unittest.mock import patch
 
 import httpx
@@ -205,6 +206,26 @@ async def test_shared_cache_and_filtered_names(client, store):
     data = responses[0].json()["data"]["reviews"]["demo"]
     assert "mira" not in [x["name"] for x in data["ranked"]["queue"]]
     assert "mira" in [x["name"] for x in data["filtered"]["queue"]]
+
+
+async def test_a_verdict_does_not_wait_for_the_full_read(client, store):
+    released = Event()
+    listed = store.list_projects
+
+    def slow(*args, **kwargs):
+        released.wait(5)
+        return listed(*args, **kwargs)
+
+    await client.get("/api/state")
+    with patch.object(store, "list_projects", side_effect=slow):
+        answer = asyncio.create_task(
+            client.post("/api/answer", json={"project": "demo", "name": "kestrel", "action": "yes"})
+        )
+        done, _ = await asyncio.wait({answer}, timeout=3)
+        released.set()
+        assert done and answer.result().status_code == 200
+        state = (await client.get("/api/state")).json()["data"]["reviews"]["demo"]
+    assert state["history"][0]["name"] == "kestrel"
 
 
 async def test_openapi_inventories_all_writes(client):

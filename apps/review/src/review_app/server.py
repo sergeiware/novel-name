@@ -84,7 +84,7 @@ def create_app(
                         "candidates": get_shortlist_candidates(store, p["slug"], limit=0)[
                             "candidates"
                         ],
-                        "history": store.list_reviews(p["id"]),
+                        "history": store.list_reviews(store.get_project(p["slug"])["id"]),
                     }
                     for p in projects
                 },
@@ -130,6 +130,12 @@ def create_app(
         app, CachedReader(read_state, interval_seconds=declaration.poll_interval_seconds)
     )
 
+    refreshes: set[asyncio.Task] = set()
+
+    async def refresh_state() -> None:
+        with suppress(UpstreamError):
+            await reader.get(force=True)
+
     @app.get("/api/answer")
     @app.get("/api/undo")
     async def authorization() -> dict:
@@ -171,8 +177,10 @@ def create_app(
             result = await asyncio.to_thread(save)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
-        with suppress(UpstreamError):
-            await reader.get(force=True)
+        refresh = asyncio.create_task(refresh_state())
+        refreshes.add(refresh)
+        refresh.add_done_callback(refreshes.discard)
+        await asyncio.sleep(0)
         return JSONResponse(result)
 
     @app.post("/api/answer")
