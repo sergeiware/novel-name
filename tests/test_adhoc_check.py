@@ -93,7 +93,16 @@ def test_cli_nn_check_json_and_table(monkeypatch: Any) -> None:
 
     r_json = runner.invoke(
         app,
-        ["check", "plasmon", "atrium", "--profile", "oss-creative", "--surfaces", "pypi,crates,github", "--json"],
+        [
+            "check",
+            "plasmon",
+            "atrium",
+            "--profile",
+            "oss-creative",
+            "--surfaces",
+            "pypi,crates,github",
+            "--json",
+        ],
         env=env,
     )
     assert r_json.exit_code == 0, r_json.output
