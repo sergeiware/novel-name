@@ -18,15 +18,152 @@ from naming_engine.quality import (
 )
 
 DEFAULT_DOMAINS = {
-    "architecture": ("lintel", "louver", "plinth", "corbel", "cupola", "voussoir"),
-    "botany": ("calyx", "bract", "xylem", "anther", "frond", "petiole"),
-    "geology": ("talus", "basalt", "scree", "cirque", "moraine", "obsidian"),
-    "craft": ("bobbin", "shuttle", "spool", "lathe", "tackle", "mortise"),
-    "music": ("coda", "tempo", "fugue", "motet", "cello", "cadence"),
-    "chemistry": ("mash", "wort", "ester", "retort", "tannin", "ferment"),
-    "civic": ("forum", "quorum", "agora", "charter", "rostrum", "borough"),
+    "architecture": (
+        "lintel",
+        "louver",
+        "plinth",
+        "corbel",
+        "trellis",
+        "alcove",
+        "terrace",
+        "turret",
+        "belfry",
+        "cloister",
+    ),
+    "botany": (
+        "calyx",
+        "bract",
+        "xylem",
+        "frond",
+        "sorrel",
+        "sumac",
+        "clover",
+        "linden",
+        "alder",
+        "juniper",
+    ),
+    "geology": (
+        "talus",
+        "basalt",
+        "scree",
+        "cirque",
+        "moraine",
+        "caldera",
+        "atoll",
+        "geyser",
+        "quartz",
+        "beryl",
+    ),
+    "craft": (
+        "bobbin",
+        "shuttle",
+        "spool",
+        "lathe",
+        "mortise",
+        "tenon",
+        "bevel",
+        "rivet",
+        "anvil",
+        "easel",
+    ),
+    "music": (
+        "coda",
+        "tempo",
+        "fugue",
+        "cello",
+        "rondo",
+        "chime",
+        "timbre",
+        "stanza",
+        "chorus",
+        "brio",
+    ),
+    "chemistry": (
+        "mash",
+        "wort",
+        "ester",
+        "retort",
+        "tannin",
+        "ferment",
+        "alembic",
+        "cobalt",
+        "xenon",
+        "boron",
+    ),
+    "civic": (
+        "forum",
+        "quorum",
+        "agora",
+        "charter",
+        "rostrum",
+        "borough",
+        "piazza",
+        "podium",
+        "stoa",
+        "plaza",
+    ),
+    "navigation": (
+        "compass",
+        "beacon",
+        "sextant",
+        "bearing",
+        "rudder",
+        "keel",
+        "harbor",
+        "marina",
+        "cairn",
+        "buoy",
+    ),
+    "optics": (
+        "prism",
+        "lens",
+        "mirror",
+        "gleam",
+        "glint",
+        "luster",
+        "halo",
+        "corona",
+        "shimmer",
+        "flare",
+    ),
+    "astronomy": (
+        "pulsar",
+        "quasar",
+        "nebula",
+        "zenith",
+        "nadir",
+        "orbit",
+        "solstice",
+        "comet",
+        "nova",
+        "umbra",
+    ),
+    "textiles": (
+        "loom",
+        "warp",
+        "weft",
+        "twill",
+        "linen",
+        "satin",
+        "velvet",
+        "tartan",
+        "braid",
+        "pleat",
+    ),
+    "games": (
+        "gambit",
+        "rally",
+        "volley",
+        "slalom",
+        "wicket",
+        "domino",
+        "tangram",
+        "mancala",
+        "checkers",
+        "curling",
+    ),
 }
-ENDINGS = ("a", "o", "i", "is", "en", "or", "el", "in", "um", "al", "ar")
+ENDINGS = ("o", "a", "i", "en", "el")
 RESPELLINGS = (
     (re.compile(r"ck"), "k"),
     (re.compile(r"ph"), "f"),
@@ -90,7 +227,7 @@ class CreativeRiffer:
                 roots_by_domain[domain].append((domain, root))
         roots = list(round_robin(roots_by_domain.values()))
 
-        cap = int(frame.get("max_per_domain", 12))
+        cap = int(frame.get("max_per_domain", 25))
         if budget <= 0 or cap <= 0:
             return
 
@@ -155,9 +292,7 @@ class CreativeRiffer:
                 or estimate_syllables(name) > max_syl
             ):
                 continue
-            if not score_candidate_quality(
-                name, tone_profile=tone, max_syllables=max_syl
-            ).passed:
+            if not score_candidate_quality(name, tone_profile=tone, max_syllables=max_syl).passed:
                 continue
             seen.add(name)
             counts[domain] += 1
