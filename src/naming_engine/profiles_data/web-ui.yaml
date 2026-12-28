@@ -3,6 +3,8 @@ description: Web / TypeScript UI apps and packages (npm + Homebrew + GitHub; no 
 required_surfaces: [npm]
 max_syllables: 2
 generators:
+  - brand_synth
+  - wikidata_miner
   - creative_riffer
   - phonosemantic_coiner
   - wikipedia_miner

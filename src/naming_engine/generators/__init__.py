@@ -34,17 +34,21 @@ def register_generator(plugin: GeneratorPlugin) -> None:
 
 
 def list_generators() -> dict[str, GeneratorPlugin]:
+    from naming_engine.generators.brand_synth import BrandCorpusSynth
     from naming_engine.generators.combinatorial_permuter import CombinatorialPermuter
     from naming_engine.generators.compound_miner import CompoundMiner
     from naming_engine.generators.creative_riffer import CreativeRiffer
     from naming_engine.generators.datamuse_expander import DatamuseExpander
     from naming_engine.generators.phonetic_synth import PhoneticSynth
     from naming_engine.generators.phonosemantic_coiner import PhonosemanticCoiner
+    from naming_engine.generators.wikidata_miner import WikidataWorldMiner
     from naming_engine.generators.wikipedia_miner import WikipediaDomainMiner
     from naming_engine.generators.wiktionary_miner import WiktionaryEtymologyMiner
     from naming_engine.generators.wordnet_walker import WordNetWalker
 
     registry: dict[str, GeneratorPlugin] = {
+        "brand_synth": BrandCorpusSynth(),
+        "wikidata_miner": WikidataWorldMiner(),
         "wordnet_walker": WordNetWalker(),
         "compound_miner": CompoundMiner(),
         "creative_riffer": CreativeRiffer(),

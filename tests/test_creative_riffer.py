@@ -102,6 +102,8 @@ def test_registered_generator_uses_seed_fallback_and_diverse_default_lexicon() -
 def test_oss_creative_profile_uses_existing_filters_and_verification_tiers() -> None:
     profile = load_profile("oss-creative")
     assert profile.generators == [
+        "brand_synth",
+        "wikidata_miner",
         "creative_riffer",
         "phonosemantic_coiner",
         "phonetic_synth",
