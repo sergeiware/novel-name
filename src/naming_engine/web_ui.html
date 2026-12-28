@@ -264,12 +264,12 @@ function renderFocus() {
   const main = document.getElementById("mainView");
   const queue = state.data?.queue || [];
   if (!queue.length) {
-    main.innerHTML = `<div class="empty"><h3>Queue is empty for ${esc(state.project)}</h3><p>The background sweep will add new verified survivors automatically, or switch projects above.</p></div>`;
+    main.innerHTML = `<div class="empty"><h3>New names are being checked</h3><p>Only meaning-checked candidates appear here. New names will show up automatically as they pass.</p></div>`;
     return;
   }
   const item = queue[0];
   const reasons = state.data.reason_tags || [];
-  const meaningLine = item.meaning || item.rationale || "Clean verified candidate.";
+  const meaningLine = item.rationale || item.meaning || "";
   const originBits = [
     item.origin ? `Origin: ${item.origin}` : "",
     item.domain ? `Domain: ${item.domain}` : "",
@@ -326,7 +326,7 @@ function renderList() {
   const main = document.getElementById("mainView");
   const queue = state.data?.queue || [];
   if (!queue.length) {
-    main.innerHTML = `<div class="empty"><h3>No waiting names</h3></div>`;
+    main.innerHTML = `<div class="empty"><h3>New names are being checked</h3><p>Only meaning-checked candidates appear here. New names will show up automatically as they pass.</p></div>`;
     return;
   }
   main.innerHTML = `<div class="list-table">${queue.map((item) => `
@@ -339,7 +339,7 @@ function renderList() {
           <button type="button" class="btn-sm" data-speak="${esc(item.name)}">🔊</button>
           <span class="pill">${item.queue_score.toFixed(1)}</span>
         </div>
-        <div class="meta-line" style="margin:6px 0 6px;">${esc([item.meaning, item.origin ? `Origin: ${item.origin}` : ""].filter(Boolean).join(" · ") || `${item.length} letters · ${item.syllables} syl`)}</div>
+        <div class="meta-line" style="margin:6px 0 6px;">${esc(item.rationale || [item.meaning, item.origin ? `Origin: ${item.origin}` : ""].filter(Boolean).join(" · ") || `${item.length} letters · ${item.syllables} syl`)}</div>
         <div class="receipts" style="margin:0;">${renderReceipts(item)}</div>
       </div>
       <div class="list-acts">
