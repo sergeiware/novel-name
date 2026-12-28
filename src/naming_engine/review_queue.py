@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import func, select
 
 from naming_engine import pipeline
+from naming_engine.gates import check_dictation_gate
 from naming_engine.online_learner import (
     NEGATIVE_VERDICTS,
     POSITIVE_VERDICTS,
@@ -315,11 +316,7 @@ def get_ranked_queue(
         if c["stage_status"] != "filtered" and _has_blocking_collision(colls, required_surfaces):
             continue
         dict_info = dictation_map.get(c["id"])
-        if (
-            dict_info
-            and dict_info.get("status") == "failed"
-            and not dict_info.get("replacement_safe")
-        ):
+        if dict_info and check_dictation_gate(dict_info):
             continue
         eval_info = evals_map.get(c["id"]) or {}
         if not _has_meaning_evaluation(eval_info):
