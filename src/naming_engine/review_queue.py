@@ -156,7 +156,7 @@ def _compute_stats(
     earliest_dt = _as_utc(earliest_recent)
     if earliest_dt is not None:
         elapsed_hours = max(0.25, (now - earliest_dt).total_seconds() / 3600.0)
-    survivors_per_hour = round(recent_survivors / elapsed_hours, 1) if recent_survivors else 0.0
+    survivors_per_hour = round(recent_survivors / elapsed_hours) if recent_survivors else 0
 
     direct_reviews = [
         r for r in reviews if str(r.get("entered_by") or "user").strip().lower() == "user"

@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f172a">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2032%2032%27%3E%3Crect%20width%3D%2732%27%20height%3D%2732%27%20rx%3D%277%27%20fill%3D%27%230f172a%27/%3E%3Cpath%20d%3D%27M8%2023V9h3.4l8.8%2010.6V9H24v14h-3.4l-8.8-10.6V23H8z%27%20fill%3D%27%2338bdf8%27/%3E%3Ccircle%20cx%3D%2723.5%27%20cy%3D%278.5%27%20r%3D%272.5%27%20fill%3D%27%2322c55e%27/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="__ASSET_PREFIX__/favicon.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="__ASSET_PREFIX__/apple-touch-icon.png">
+<link rel="manifest" href="__ASSET_PREFIX__/manifest.webmanifest">
 <title>novel-name · Review Queue</title>
 <style>
   :root {
@@ -36,8 +38,8 @@
       --border: #cbd5e1;
       --text: #0f172a;
       --muted: #475569;
-      --accent: #0284c7;
-      --accent-bg: rgba(2, 132, 199, 0.08);
+      --accent: #0369a1;
+      --accent-bg: rgba(3, 105, 161, 0.1);
       --like-bg: rgba(22, 163, 74, 0.12);
       --maybe-bg: rgba(217, 119, 6, 0.12);
       --no-bg: rgba(220, 38, 38, 0.12);
@@ -47,6 +49,7 @@
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body {
     margin: 0;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
@@ -57,20 +60,20 @@
   }
   .wrap { max-width: 960px; margin: 0 auto; padding: 14px 14px 96px; }
   header {
-    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
     justify-content: space-between; margin-bottom: 12px;
   }
-  .brand { font-weight: 700; font-size: 1.05rem; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; }
+  .brand { font-weight: 700; font-size: 1.05rem; letter-spacing: -0.01em; display: flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; }
   .brand > span { white-space: nowrap; flex-shrink: 0; }
   .header-right { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   select, input[type="text"] {
     background: var(--surface); color: var(--text); border: 1px solid var(--border);
-    border-radius: 10px; padding: 8px 12px; font-size: 0.95rem; max-width: 100%; min-width: 0;
+    border-radius: 10px; padding: 8px 12px; min-height: 44px; font-size: 0.95rem; max-width: 100%; min-width: 0;
   }
   input[type="text"]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .tabs { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 3px; gap: 3px; }
+  .tabs { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 4px; gap: 4px; }
   .tab {
-    border: 0; background: transparent; color: var(--muted); padding: 7px 13px;
+    border: 0; background: transparent; color: var(--muted); padding: 8px 12px; min-height: 44px;
     border-radius: 8px; font-weight: 600; font-size: 0.88rem; cursor: pointer;
   }
   .tab.active { background: var(--surface-2); color: var(--text); }
@@ -105,12 +108,12 @@
   .audio-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
   .btn-sm {
     border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
-    border-radius: 10px; padding: 7px 11px; font-size: 0.85rem; font-weight: 600; cursor: pointer;
+    border-radius: 10px; padding: 8px 12px; min-height: 44px; font-size: 0.85rem; font-weight: 600; cursor: pointer;
     display: inline-flex; align-items: center; gap: 6px;
   }
   .btn-sm:hover:not(:disabled) { border-color: var(--accent); }
   .btn-sm:disabled { opacity: 0.45; cursor: not-allowed; }
-  .btn-sm.refresh-ready { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
+  .btn-sm.refresh-ready { border-color: var(--accent); background: var(--accent-bg); color: var(--text); }
   .meaning { margin: 14px 0 8px; font-size: 1.02rem; }
   .meta-line { color: var(--muted); font-size: 0.86rem; margin-bottom: 12px; }
   .receipts { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
@@ -122,7 +125,7 @@
   .chip.selected { border-color: var(--accent); color: var(--text); background: rgba(56, 189, 248, 0.16); }
   .note-input { width: 100%; margin: 6px 0 14px; }
   .actions {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 8px;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 8px;
   }
   .act {
     min-height: 54px; border-radius: 14px; font-size: 1.02rem; font-weight: 700;
@@ -134,10 +137,10 @@
   .act.maybe { background: var(--maybe-bg); border-color: var(--maybe); color: var(--maybe); }
   .act.like { background: var(--like-bg); border-color: var(--like); color: var(--like); }
   .kbd { font-size: 0.74rem; opacity: 0.8; border: 1px solid currentColor; border-radius: 5px; padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .list-table { display: flex; flex-direction: column; gap: 10px; }
+  .list-table { display: flex; flex-direction: column; gap: 12px; }
   .list-row {
     background: var(--surface); border: 1.5px solid var(--border); border-radius: var(--radius);
-    padding: 12px 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start;
+    padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start;
     justify-content: space-between; cursor: pointer; transition: border-color 0.06s ease, background 0.06s ease;
   }
   .list-row.focused {

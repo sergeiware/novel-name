@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+import struct
 import threading
 import time
+import zlib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -33,8 +35,46 @@ FAVICON_SVG = (
 )
 
 
-def _load_html_page() -> str:
-    return files("naming_engine").joinpath("web_ui.html").read_text(encoding="utf-8")
+def _make_touch_icon_png(size: int = 180) -> bytes:
+    """Generate a valid solid-slate + sky-blue monogram PNG for apple-touch-icon."""
+
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack("!I", len(data))
+            + tag
+            + data
+            + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    bg = bytes((15, 23, 42))
+    fg = bytes((56, 189, 248))
+    rows = bytearray()
+    pad = size // 4
+    bar = max(12, size // 10)
+    for y in range(size):
+        rows.append(0)
+        for x in range(size):
+            in_box = pad <= x < size - pad and pad <= y < size - pad
+            in_left = in_box and x < pad + bar
+            in_right = in_box and x >= size - pad - bar
+            in_diag = in_box and abs((x - pad) - (y - pad)) < bar
+            rows.extend(fg if (in_left or in_right or in_diag) else bg)
+    ihdr = struct.pack("!IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", zlib.compress(bytes(rows), 6))
+        + _chunk(b"IEND", b"")
+    )
+
+
+APPLE_TOUCH_ICON_PNG = _make_touch_icon_png()
+
+
+def _load_html_page(prefix: str = "") -> str:
+    clean_prefix = prefix.rstrip("/")
+    raw = files("naming_engine").joinpath("web_ui.html").read_text(encoding="utf-8")
+    return raw.replace("__ASSET_PREFIX__", clean_prefix)
 
 
 def _strip_prefix(path: str, prefix: str) -> str:
@@ -177,7 +217,30 @@ def create_review_server(
     prefix: str = "",
 ) -> ThreadingHTTPServer:
     """Create the HTTP server serving the review queue UI and JSON API."""
-    html_page = _load_html_page()
+    html_page = _load_html_page(prefix)
+    clean_prefix = prefix.rstrip("/")
+    manifest_json = json.dumps(
+        {
+            "name": "novel-name Review Queue",
+            "short_name": "novel-name",
+            "start_url": f"{clean_prefix}/",
+            "display": "standalone",
+            "background_color": "#0b1120",
+            "theme_color": "#0f172a",
+            "icons": [
+                {
+                    "src": f"{clean_prefix}/favicon.svg",
+                    "sizes": "any",
+                    "type": "image/svg+xml",
+                },
+                {
+                    "src": f"{clean_prefix}/apple-touch-icon.png",
+                    "sizes": "180x180",
+                    "type": "image/png",
+                },
+            ],
+        }
+    ).encode("utf-8")
     cache = _QueueCache(store)
     cache.warm_async()
 
@@ -203,14 +266,15 @@ def create_review_server(
             self.end_headers()
             self.wfile.write(raw)
 
-        def _send_svg(self, svg: str) -> None:
-            raw = svg.encode("utf-8")
+        def _send_bytes(
+            self, payload: bytes, content_type: str, cache_control: str = "public, max-age=86400"
+        ) -> None:
             self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
-            self.send_header("Cache-Control", "public, max-age=86400")
-            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", cache_control)
+            self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
-            self.wfile.write(raw)
+            self.wfile.write(payload)
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
@@ -220,7 +284,13 @@ def create_review_server(
                 self._send_html(html_page)
                 return
             if route in ("/favicon.svg", "/favicon.ico"):
-                self._send_svg(FAVICON_SVG)
+                self._send_bytes(FAVICON_SVG.encode("utf-8"), "image/svg+xml; charset=utf-8")
+                return
+            if route == "/apple-touch-icon.png":
+                self._send_bytes(APPLE_TOUCH_ICON_PNG, "image/png")
+                return
+            if route == "/manifest.webmanifest":
+                self._send_bytes(manifest_json, "application/manifest+json; charset=utf-8")
                 return
             if route == "/healthz":
                 self._send_json(HTTPStatus.OK, {"ok": True})
