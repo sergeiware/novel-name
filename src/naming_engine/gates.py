@@ -520,6 +520,18 @@ def check_taste_gate(
         doubled_stem = word[:-3] if len(word) >= 5 and word[-3] == word[-4] else ""
         if stem in verbs or (doubled_stem and doubled_stem in verbs):
             reasons.append("taste_agentive_er_noun")
+    if word.endswith("ed") and len(word) >= 5 and word not in domain_allowlist:
+        stem = word[:-2]
+        stem_e = word[:-1]
+        if (
+            stem in known_dict
+            or stem_e in known_dict
+            or (
+                ranks is not None
+                and (ranks.get(stem, 999999) <= 25000 or ranks.get(stem_e, 999999) <= 25000)
+            )
+        ):
+            reasons.append(f"taste_past_tense_ed:{stem}")
     return reasons
 
 

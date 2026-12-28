@@ -198,6 +198,10 @@ def test_hard_gates_length_frequency_owned_phonetics_and_dictation(tmp_path: Pat
         r.startswith("taste_trailing_vowel_on_word:")
         for r in check_taste_gate("cleara", frequency_ranks={"clear": 500})
     )
+    assert any(
+        r.startswith("taste_past_tense_ed:")
+        for r in check_taste_gate("tempoed", frequency_ranks={"tempo": 8000})
+    )
 
 
 def test_meaning_fit_embedding_and_batched_judge_and_coined_corpus() -> None:
