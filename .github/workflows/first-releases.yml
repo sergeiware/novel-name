@@ -7,7 +7,7 @@ on:
         description: Package to publish on PyPI
         required: true
         type: choice
-        options: [binto, magist, mezzi]
+        options: [binto, gravion, magist, mezzi]
 
 permissions:
   contents: read
