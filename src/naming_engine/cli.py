@@ -12,7 +12,7 @@ from typing import Any
 import typer
 import yaml
 
-from naming_engine import adhoc, pipeline
+from naming_engine import adhoc, pipeline, review_queue, web_ui
 from naming_engine.eval_suite import run_eval_suite
 from naming_engine.generators import list_generators
 from naming_engine.lexicon import WordNetUnavailableError
@@ -47,6 +47,13 @@ feedback_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(feedback_app, name="feedback")
+
+queue_app = typer.Typer(
+    name="queue",
+    help="Read and answer the live-ranked review queue.",
+    no_args_is_help=True,
+)
+app.add_typer(queue_app, name="queue")
 
 
 def _storage(db: str | None, schema: str | None = None) -> StorageAdapter:
@@ -974,6 +981,126 @@ def cmd_mcp(
     """Run the stdio JSON-RPC MCP server for Stage 4/5 agentic review."""
     store = _storage(db, schema=schema)
     run_stdio_server(store)
+
+
+@queue_app.command("next")
+def cmd_queue_next(
+    project: str = typer.Option(..., "--project", "-p", help="Project slug."),
+    limit: int = typer.Option(20, "--limit", "-n", help="Number of waiting names to show."),
+    include_filtered: bool = typer.Option(
+        False, "--include-filtered", help="Include unverified filtered candidates."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print structured JSON."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+    schema: str | None = typer.Option(None, "--schema", help="Postgres schema name."),
+) -> None:
+    """List the top waiting candidates in live-ranked order."""
+    store = _storage(db, schema=schema)
+    data = _run(
+        lambda: review_queue.get_ranked_queue(
+            store, project, limit=limit, include_filtered=include_filtered
+        )
+    )
+    if json_output:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    stats = data["stats"]
+    typer.echo(
+        f"[{project}] checked={stats['checked_count']} waiting={stats['waiting_count']} "
+        f"survivors/hr={stats['survivors_per_hour']} liked={stats['liked_share']}% "
+        f"model={stats['model']['status']}"
+    )
+    for item in data["queue"]:
+        typer.echo(
+            f"  #{item['rank']:>2}  {item['name']:<16} score={item['queue_score']:>5.1f}  "
+            f"status={item['stage_status']}  {item['meaning'][:60]}"
+        )
+
+
+@queue_app.command("answer")
+def cmd_queue_answer(
+    project: str = typer.Option(..., "--project", "-p", help="Project slug."),
+    name: str = typer.Option(..., "--name", help="Candidate name."),
+    action: str = typer.Option(..., "--action", "-a", help="like, maybe, or no."),
+    reason: list[str] = typer.Option([], "--reason", "-r", help="Reason tag (repeatable)."),
+    note: str = typer.Option("", "--note", help="Optional free-text feedback note."),
+    json_output: bool = typer.Option(False, "--json", help="Print structured JSON."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+    schema: str | None = typer.Option(None, "--schema", help="Postgres schema name."),
+) -> None:
+    """Record a review answer immediately and re-rank the remaining queue."""
+    store = _storage(db, schema=schema)
+    data = _run(
+        lambda: review_queue.submit_answer(
+            store,
+            project,
+            name=name,
+            action=action,
+            reason_tags=reason,
+            feedback_note=note,
+            limit=20,
+        )
+    )
+    if json_output:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    rec = data["recorded"]
+    typer.echo(
+        f"Recorded {rec['name']} -> {rec['verdict']} (waiting={data['stats']['waiting_count']}, "
+        f"re-ranked={data['moved_count']})"
+    )
+
+
+@queue_app.command("status")
+def cmd_queue_status(
+    project: str = typer.Option(..., "--project", "-p", help="Project slug."),
+    json_output: bool = typer.Option(False, "--json", help="Print structured JSON."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+    schema: str | None = typer.Option(None, "--schema", help="Postgres schema name."),
+) -> None:
+    """Show queue health and online calibration status."""
+    store = _storage(db, schema=schema)
+    data = _run(lambda: review_queue.get_ranked_queue(store, project, limit=1))
+    if json_output:
+        typer.echo(json.dumps(data["stats"], indent=2, default=str))
+        return
+    s = data["stats"]
+    typer.echo(
+        f"checked={s['checked_count']} waiting={s['waiting_count']} "
+        f"survivors/hr={s['survivors_per_hour']} liked={s['liked_share']}% "
+        f"(recent20={s['recent_liked_share']}%) model={s['model']['status']}"
+    )
+
+
+@app.command("serve")
+def cmd_serve(
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind host (private/loopback only)."),
+    port: int = typer.Option(8525, "--port", help="Bind port."),
+    prefix: str = typer.Option("", "--prefix", help="Optional reverse-proxy path prefix."),
+    project: str | None = typer.Option(None, "--project", "-p", help="Default project for loop."),
+    with_loop: bool = typer.Option(
+        False, "--with-loop", help="Run the continuous background sweep loop alongside the web UI."
+    ),
+    min_buffer: int = typer.Option(80, "--min-buffer", help="Minimum waiting survivors target."),
+    interval: float = typer.Option(
+        120.0, "--interval", help="Sweep loop check interval (seconds)."
+    ),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+    schema: str | None = typer.Option(None, "--schema", help="Postgres schema name."),
+) -> None:
+    """Serve the live-ranked review queue web page and API."""
+    store = _storage(db, schema=schema)
+    typer.echo(f"Serving novel-name review queue on http://{host}:{port}{prefix or '/'}")
+    web_ui.serve_review_ui(
+        store,
+        host=host,
+        port=port,
+        prefix=prefix,
+        project_slug=project,
+        with_loop=with_loop,
+        min_buffer=min_buffer,
+        interval_seconds=interval,
+    )
 
 
 if __name__ == "__main__":
