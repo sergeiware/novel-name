@@ -1,5 +1,7 @@
 name: oss-package
 description: Open-source repositories, CLIs, and software packages.
+required_surfaces: [pypi, crates]
+max_syllables: 2
 generators:
   - wordnet_walker
   - compound_miner

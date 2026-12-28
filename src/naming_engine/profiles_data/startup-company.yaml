@@ -1,5 +1,7 @@
 name: startup-company
 description: Startup, brand, and company names verified across domains and GitHub.
+required_surfaces: []
+max_syllables: 3
 
 prefilter:
   min_length: 4

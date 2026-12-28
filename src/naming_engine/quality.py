@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import string
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cache
@@ -13,6 +14,7 @@ from naming_engine.lexicon import cmu_entries, lemmas
 VOWELS = "aeiouy"
 CONSONANT_RUN_RE = re.compile(r"[bcdfghjklmnpqrstvwxz]+")
 VOWEL_GROUP_RE = re.compile(r"[aeiouy]+")
+PURE_CV3_RE = re.compile(r"^(?:[bcdfghjklmnpqrstvwxz][aeiou]){3,}$")
 ONSET = frozenset(
     [
         "bl",
@@ -107,6 +109,60 @@ CODA = frozenset(
     ]
 )
 SUFFIXES = ("ify", "ly", "hq", "io")
+PHARMA_LATIN_SUFFIXES = ("ala", "in", "or", "al", "is", "on", "ix", "ex")
+SHORT_COMPOUND_PREFIXES = (
+    "way",
+    "out",
+    "off",
+    "sub",
+    "pre",
+    "non",
+    "mid",
+    "top",
+    "low",
+    "run",
+    "box",
+    "key",
+    "net",
+    "web",
+    "app",
+    "dev",
+    "ops",
+)
+ALWAYS_BAD_SUBSTRINGS = ("fail", "null", "dud", "bad", "ugh", "lash", "comic")
+COINED_BAD_SUBSTRINGS = ("cant", "err", "rot")
+GENERIC_CS_PRIMITIVES = frozenset(
+    {
+        "trace",
+        "stack",
+        "queue",
+        "cache",
+        "proxy",
+        "parse",
+        "token",
+        "index",
+        "query",
+        "debug",
+        "build",
+        "fetch",
+        "patch",
+        "merge",
+        "clone",
+        "route",
+        "state",
+        "store",
+        "event",
+        "graph",
+        "frame",
+        "batch",
+        "mutex",
+        "async",
+        "await",
+        "bytes",
+        "codec",
+        "macro",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -118,6 +174,10 @@ class QualityReport:
     suite_separation: float
     flags: list[str]
     passed: bool
+
+    @property
+    def pass_gate(self) -> bool:
+        return self.passed
 
 
 def estimate_syllables(word: str) -> int:
@@ -153,11 +213,54 @@ def quality_lexicon() -> frozenset[str]:
     return lemmas() | {"heddle"}
 
 
-def _spelling_flags(word: str, lexicon: set[str] | frozenset[str]) -> list[str]:
+def _is_pharma_latin_coinage(word: str, lexicon: set[str] | frozenset[str]) -> bool:
+    if word in lexicon:
+        return False
+    for suffix in PHARMA_LATIN_SUFFIXES:
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            return True
+    if word.endswith("ant"):
+        stem = word[:-3]
+        if len(stem) >= 3 and (len(stem) <= 4 or stem not in lexicon):
+            return True
+    return False
+
+
+def _is_hollow_truncation(
+    word: str,
+    lexicon: set[str] | frozenset[str],
+    *,
+    use_cmu: bool = True,
+) -> bool:
+    cmu = cmu_entries() if use_cmu else {}
+    if len(word) < 5 or word in lexicon or word in cmu:
+        return False
+    return any((word + ch) in lexicon or (word + ch) in cmu for ch in string.ascii_lowercase)
+
+
+def _is_empty_cv_nonsense(word: str, lexicon: set[str] | frozenset[str]) -> bool:
+    if word in lexicon or word in cmu_entries():
+        return False
+    if PURE_CV3_RE.match(word) and sum(ch in "bdg" for ch in word) >= 2:
+        return True
+    return (
+        len(word) >= 5
+        and word[-1] == word[-3]
+        and word[-1] in "bdgkp"
+        and word[-2] in "aeiou"
+    )
+
+
+def _spelling_flags(
+    word: str, lexicon: set[str] | frozenset[str], *, use_cmu: bool = True
+) -> list[str]:
     flags = []
     if word not in lexicon:
+        ck_swaps: tuple[tuple[str, str], ...] = (
+            (("k", "c"), ("c", "k"), ("k", "ck")) if len(word) >= 5 else ()
+        )
         for flag, changes in (
-            ("tacky_ck_swap", (("k", "c"), ("c", "k"), ("k", "ck"))),
+            ("tacky_ck_swap", ck_swaps),
             ("tacky_sz_or_ph_swap", (("z", "s"), ("f", "ph"))),
         ):
             if any(
@@ -173,10 +276,11 @@ def _spelling_flags(word: str, lexicon: set[str] | frozenset[str]) -> list[str]:
             if ch not in VOWELS and ch.isalpha()
         ):
             flags.append("tacky_double_drop")
-    # "Way" remains a productive short compound head (waystation, waymarker).
-    first_cut = 3 if word.startswith("way") else 4
+    compound_vocab = lexicon | cmu_entries().keys() if use_cmu else lexicon
+    first_cut = 3 if word.startswith(SHORT_COMPOUND_PREFIXES) else 4
     if any(
-        word[:cut] in lexicon and word[cut:] in lexicon for cut in range(first_cut, len(word) - 3)
+        word[:cut] in compound_vocab and word[cut:] in compound_vocab
+        for cut in range(first_cut, len(word) - 3)
     ):
         flags.append("clunky_compound")
     if any(
@@ -186,6 +290,18 @@ def _spelling_flags(word: str, lexicon: set[str] | frozenset[str]) -> list[str]:
         for suffix in SUFFIXES
     ):
         flags.append("tacky_suffix")
+    if _is_pharma_latin_coinage(word, lexicon):
+        flags.append("pharma_latin_suffix")
+    if any(sub in word for sub in ALWAYS_BAD_SUBSTRINGS) or (
+        word not in lexicon and any(sub in word for sub in COINED_BAD_SUBSTRINGS)
+    ):
+        flags.append("awkward_connotation")
+    if _is_hollow_truncation(word, lexicon, use_cmu=use_cmu):
+        flags.append("hollow_truncation")
+    if _is_empty_cv_nonsense(word, lexicon):
+        flags.append("empty_cv_nonsense")
+    if word in GENERIC_CS_PRIMITIVES:
+        flags.append("generic_cs_primitive")
     return flags
 
 
@@ -246,6 +362,7 @@ def score_candidate_quality(
     suite_anchors: Sequence[str] = (),
     tone_profile: str = "organic_grounded",
     lexicon: set[str] | None = None,
+    max_syllables: int | None = None,
 ) -> QualityReport:
     """Score a candidate from 0 to 1. Each flagged failure blocks a pass."""
     word = name.strip().lower()
@@ -261,13 +378,15 @@ def score_candidate_quality(
         return QualityReport(0.0, 0.0, 0.0, 0.0, round(separation, 4), flags, False)
 
     known = quality_lexicon() if lexicon is None else lexicon
-    flags = _spelling_flags(word, known)
+    flags = _spelling_flags(word, known, use_cmu=lexicon is None)
     ratio = sum(ch in VOWELS for ch in word) / len(word)
     syllables = estimate_syllables(word)
     clusters = [len(run) for run in CONSONANT_RUN_RE.findall(word)]
     # A single vowel can carry a short word with legal edges, as in "spring".
     if not 1 / 6 <= ratio <= 0.75 or _awkward_clusters(word):
         flags.append("alien_gibberish")
+    if max_syllables is not None and syllables > max_syllables:
+        flags.append("too_many_syllables")
 
     # Two short beats are easiest. Longer unstressed strings and a late silent-e
     # spelling introduce more work even if the result is a pronounceable word.
@@ -285,10 +404,12 @@ def score_candidate_quality(
 
     anti_tackiness = 0.2 ** len(flags)
     if distance <= 2:
-        flags.append("too_close_to_suite")
+        flags.insert(0, "too_close_to_suite")
     fit = _tone_fit(word, tone_profile)
     flow = max(0.0, flow)
     overall = 0.55 * anti_tackiness + 0.30 * flow + 0.10 * fit + 0.05 * separation
+    if flags:
+        overall = min(overall, max(0.0, 0.45 - 0.05 * (len(flags) - 1)))
     return QualityReport(
         round(overall, 4),
         round(anti_tackiness, 4),
@@ -297,4 +418,22 @@ def score_candidate_quality(
         round(separation, 4),
         flags,
         not flags,
+    )
+
+
+def assess_quality(
+    name: str,
+    *,
+    suite_anchors: Sequence[str] = (),
+    tone_profile: str = "organic_grounded",
+    lexicon: set[str] | None = None,
+    max_syllables: int = 2,
+) -> QualityReport:
+    """Assess candidate quality with a default 2-syllable budget for repos and CLIs."""
+    return score_candidate_quality(
+        name,
+        suite_anchors=suite_anchors,
+        tone_profile=tone_profile,
+        lexicon=lexicon,
+        max_syllables=max_syllables,
     )

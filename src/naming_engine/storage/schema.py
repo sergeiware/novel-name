@@ -125,7 +125,24 @@ taste_rules = Table(
     Column("pattern_or_text", Text, nullable=False),
 )
 
+
+feedback_history = Table(
+    "feedback_history",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("project_id", Text, ForeignKey("projects.id", ondelete="CASCADE"), nullable=True),
+    Column("session_id", Text, nullable=True),
+    Column("client", Text, nullable=True),
+    Column("source_ref", Text, nullable=True),
+    Column("target_scope", Text, nullable=False, default="global"),
+    Column("verbatim_text", Text, nullable=False),
+    Column("extracted_rules_json", JSON, nullable=False),
+    Column("recorded_at", DateTime(timezone=True), nullable=False),
+)
+
 Index("ix_candidates_project_status", candidates.c.project_id, candidates.c.stage_status)
 Index("ix_collision_cache_expires", collision_cache.c.expires_at)
 Index("ix_human_reviews_candidate", human_reviews.c.candidate_id)
 Index("ix_taste_rules_scope", taste_rules.c.scope, taste_rules.c.project_id)
+
+Index("ix_feedback_history_project", feedback_history.c.project_id, feedback_history.c.recorded_at)

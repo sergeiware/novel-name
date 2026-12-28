@@ -1,11 +1,13 @@
 name: video-game
 description: Video game titles (checks Steam Storefront, itch.io, and .com availability).
+required_surfaces: []
+max_syllables: 4
 
 prefilter:
   min_length: 3
   max_length: 14
   min_syllables: 1
-  max_syllables: 3
+  max_syllables: 4
   normal_spelling_only: false
   exclude_posix_binaries: false
   min_vowel_ratio: 0.18

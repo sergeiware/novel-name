@@ -283,7 +283,7 @@ def classify_candidate_outcome(surface_results: dict[str, CollisionResult]) -> s
     statuses = [res.status for res in surface_results.values()]
     if not statuses:
         return "filtered"
-    if "taken" in statuses:
+    if any(s in ("taken", "active_collision", "blocked") for s in statuses):
         return "eliminated_taken"
     if "error" in statuses and all(s in ("available", "error") for s in statuses):
         return "verification_incomplete"

@@ -38,6 +38,7 @@ from naming_engine.storage.schema import (
     candidates,
     collision_cache,
     dictation_checks,
+    feedback_history,
     generation_runs,
     human_reviews,
     metadata,
@@ -657,3 +658,80 @@ class StorageAdapter:
                 .group_by(candidates.c.stage_status)
             ).all()
         return {str(status): int(count) for status, count in rows}
+
+    def add_feedback(
+        self,
+        verbatim_text: str,
+        *,
+        project_id: str | None = None,
+        session_id: str | None = None,
+        client: str | None = None,
+        source_ref: str | None = None,
+        target_scope: str = "global",
+        extracted_rules: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        cleaned = verbatim_text.strip()
+        if not cleaned:
+            raise ValueError("verbatim_text must not be blank.")
+        row = {
+            "id": str(uuid.uuid4()),
+            "project_id": project_id,
+            "session_id": session_id,
+            "client": client,
+            "source_ref": source_ref,
+            "target_scope": target_scope,
+            "verbatim_text": cleaned,
+            "extracted_rules_json": list(extracted_rules or []),
+            "recorded_at": _utc_now(),
+        }
+        with self.engine.begin() as conn:
+            conn.execute(insert(feedback_history).values(**row))
+        return row
+
+    def list_feedback(
+        self,
+        *,
+        project_id: str | None = None,
+        limit: int | None = 50,
+    ) -> list[dict[str, Any]]:
+        stmt = select(feedback_history)
+        if project_id is not None:
+            stmt = stmt.where(
+                (feedback_history.c.project_id == project_id)
+                | (feedback_history.c.project_id.is_(None))
+            )
+        stmt = stmt.order_by(feedback_history.c.recorded_at.desc())
+        if limit is not None:
+            stmt = stmt.limit(limit)
+        with self.engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings().all()]
+
+    def get_collisions_by_names(self, normalized_names: list[str]) -> dict[str, dict[str, Any]]:
+        if not normalized_names:
+            return {}
+        collisions_by_name: dict[str, dict[str, Any]] = {}
+        with self.engine.connect() as conn:
+            for offset in range(0, len(normalized_names), 400):
+                batch = normalized_names[offset : offset + 400]
+                rows = (
+                    conn.execute(
+                        select(collision_cache).where(collision_cache.c.normalized_name.in_(batch))
+                    )
+                    .mappings()
+                    .all()
+                )
+                for row in rows:
+                    collisions_by_name.setdefault(row["normalized_name"], {})[row["surface"]] = {
+                        "status": row["status"],
+                        "evidence": row["evidence_json"],
+                    }
+        return collisions_by_name
+
+    def get_dictation_by_candidates(self, candidate_ids: set[str]) -> dict[str, dict[str, Any]]:
+        return self._dictation_by_candidate(candidate_ids)
+
+    def update_candidate_rankings(self, project_id: str, rankings: dict[str, Ranking]) -> None:
+        if not rankings:
+            return
+        with self.engine.begin() as conn:
+            self._replace_rankings(conn, project_id, rankings)

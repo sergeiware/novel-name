@@ -309,7 +309,7 @@ def prefilter_candidates(
     drop_inflected = bool(pf.get("drop_inflected", True))
     min_valence = float(pf.get("min_valence", DEFAULT_MIN_VALENCE))
     min_syl = int(pf.get("min_syllables", 1))
-    max_syl = int(pf.get("max_syllables", 4))
+    max_syl = int(pf.get("max_syllables", profile.max_syllables))
     ascii_slug = bool(pf.get("ascii_slug_only", True))
     normal_only = bool(pf.get("normal_spelling_only", False))
     ban_posix = bool(pf.get("ban_posix_binaries", False))
@@ -352,7 +352,10 @@ def prefilter_candidates(
         banned_suffix = any(norm.endswith(suffix) for suffix in banned_suffixes)
         if quality_gate and not banned_suffix and norm.isascii() and norm.isalpha():
             quality = score_candidate_quality(
-                norm, suite_anchors=tuple(anchors), tone_profile=tone_profile
+                norm,
+                suite_anchors=tuple(anchors),
+                tone_profile=tone_profile,
+                max_syllables=max_syl,
             )
             if not quality.passed:
                 drop(quality.flags[0])

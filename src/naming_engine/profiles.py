@@ -16,11 +16,26 @@ class DomainProfile:
     name: str
     description: str
     generators: list[str]
+    required_surfaces: list[str] = field(default_factory=list)
+    max_syllables: int = 3
     prefilter: dict[str, Any] = field(default_factory=dict)
     verification: dict[str, Any] = field(default_factory=dict)
     scoring: dict[str, Any] = field(default_factory=dict)
     ranking: dict[str, Any] = field(default_factory=dict)
     dictation: dict[str, Any] = field(default_factory=dict)
+
+    def profile_surfaces(self) -> list[str]:
+        """Return ordered unique verification surfaces configured for this profile."""
+        ordered: list[str] = []
+        for surface in self.required_surfaces:
+            if surface not in ordered:
+                ordered.append(surface)
+        for tier in self.verification.get("tiers") or []:
+            for surface in tier.get("surfaces") or []:
+                s = str(surface)
+                if s not in ordered:
+                    ordered.append(s)
+        return ordered
 
 
 def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -57,11 +72,22 @@ def load_profile(
         raise ValueError(f"Profile {source} must contain a YAML mapping")
     if overrides:
         raw = deep_merge(raw, overrides)
+    prefilter = dict(raw.get("prefilter") or {})
+    required_surfaces = [
+        str(s) for s in (raw.get("required_surfaces") or []) if str(s) != "homebrew"
+    ]
+    max_syllables = int(
+        raw["max_syllables"]
+        if "max_syllables" in raw and raw["max_syllables"] is not None
+        else prefilter.get("max_syllables", 3)
+    )
     return DomainProfile(
         name=str(raw.get("name") or source.stem),
         description=str(raw.get("description") or ""),
         generators=list(raw.get("generators") or []),
-        prefilter=dict(raw.get("prefilter") or {}),
+        required_surfaces=required_surfaces,
+        max_syllables=max_syllables,
+        prefilter=prefilter,
         verification=dict(raw.get("verification") or {}),
         scoring=dict(raw.get("scoring") or {}),
         ranking=dict(raw.get("ranking") or {}),
