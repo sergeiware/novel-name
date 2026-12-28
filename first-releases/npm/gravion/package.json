@@ -1,0 +1,38 @@
+{
+  "name": "gravion",
+  "version": "0.0.1",
+  "description": "Manifest schema and validator for modular tool and agent packages",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "bin": {
+    "gravion": "./bin/gravion.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "manifest",
+    "schema",
+    "validator",
+    "cli",
+    "modules"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sergeiware/novel-name.git",
+    "directory": "first-releases/npm/gravion"
+  }
+}

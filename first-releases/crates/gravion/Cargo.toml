@@ -1,0 +1,18 @@
+[package]
+name = "gravion"
+version = "0.1.0"
+edition = "2021"
+description = "Manifest schema and validator for modular tool and agent packages"
+license = "MIT"
+repository = "https://github.com/sergeiware/novel-name"
+readme = "README.md"
+keywords = ["manifest", "schema", "validator", "cli", "modules"]
+categories = ["command-line-utilities", "config"]
+
+[lib]
+name = "gravion"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gravion"
+path = "src/main.rs"

@@ -1,0 +1,38 @@
+{
+  "name": "mezzi",
+  "version": "0.0.1",
+  "description": "Deterministic topological step-graph planner and wave scheduler",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "bin": {
+    "mezzi": "./bin/mezzi.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "dag",
+    "topological-sort",
+    "scheduler",
+    "planner",
+    "workflow"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sergeiware/novel-name.git",
+    "directory": "first-releases/npm/mezzi"
+  }
+}
