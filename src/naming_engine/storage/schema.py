@@ -140,9 +140,41 @@ feedback_history = Table(
     Column("recorded_at", DateTime(timezone=True), nullable=False),
 )
 
+lexical_corpus = Table(
+    "lexical_corpus",
+    metadata,
+    Column("word", Text, primary_key=True),
+    Column("source", Text, primary_key=True),
+    Column("language", Text, primary_key=True),
+    Column("meaning", Text, nullable=False, default=""),
+    Column("sound_spelling", Text, nullable=False, default=""),
+    Column("license", Text, nullable=False, default=""),
+    Column("field", Text, nullable=False, default="general"),
+    Column("pos", Text, nullable=False, default=""),
+    Column("roots_json", JSON, nullable=False, default=dict),
+    Column("synced_at", DateTime(timezone=True), nullable=False),
+)
+
+corpus_sources = Table(
+    "corpus_sources",
+    metadata,
+    Column("source", Text, primary_key=True),
+    Column("language", Text, nullable=False, default=""),
+    Column("url", Text, nullable=False, default=""),
+    Column("license", Text, nullable=False, default=""),
+    Column("dump_path", Text, nullable=False, default=""),
+    Column("dump_bytes", Integer, nullable=False, default=0),
+    Column("raw_count", Integer, nullable=False, default=0),
+    Column("kept_count", Integer, nullable=False, default=0),
+    Column("synced_at", DateTime(timezone=True), nullable=False),
+)
+
 Index("ix_candidates_project_status", candidates.c.project_id, candidates.c.stage_status)
 Index("ix_collision_cache_expires", collision_cache.c.expires_at)
 Index("ix_human_reviews_candidate", human_reviews.c.candidate_id)
 Index("ix_taste_rules_scope", taste_rules.c.scope, taste_rules.c.project_id)
 
 Index("ix_feedback_history_project", feedback_history.c.project_id, feedback_history.c.recorded_at)
+Index("ix_lexical_corpus_word", lexical_corpus.c.word)
+Index("ix_lexical_corpus_lang_field", lexical_corpus.c.language, lexical_corpus.c.field)
+Index("ix_lexical_corpus_source", lexical_corpus.c.source)
