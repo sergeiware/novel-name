@@ -194,6 +194,13 @@ def test_review_web_server_api_and_prefix_routing(tmp_path: Path) -> None:
             assert "image/svg+xml" in resp.headers.get("Content-Type", "")
             svg = resp.read().decode()
             assert "<svg" in svg
+        with urlopen(f"{base}/apple-touch-icon.png") as resp:
+            assert "image/png" in resp.headers.get("Content-Type", "")
+            assert resp.read()[:8] == b"\x89PNG\r\n\x1a\n"
+        with urlopen(f"{base}/manifest.webmanifest") as resp:
+            assert "application/manifest+json" in resp.headers.get("Content-Type", "")
+            manifest = json.loads(resp.read().decode())
+            assert manifest["short_name"] == "novel-name"
         with urlopen(f"{base}/api/queue?project=demo-proj&offset=0&limit=3") as resp:
             q_page1 = json.loads(resp.read().decode())
             assert len(q_page1["queue"]) == 3

@@ -156,7 +156,7 @@ def _compute_stats(
     earliest_dt = _as_utc(earliest_recent)
     if earliest_dt is not None:
         elapsed_hours = max(0.25, (now - earliest_dt).total_seconds() / 3600.0)
-    survivors_per_hour = round(recent_survivors / elapsed_hours, 1) if recent_survivors else 0.0
+    survivors_per_hour = round(recent_survivors / elapsed_hours) if recent_survivors else 0
 
     liked_count = sum(
         1 for r in reviews if str(r.get("verdict") or "").lower() in ("liked", "like", "locked")
