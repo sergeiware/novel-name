@@ -194,6 +194,15 @@ def test_review_web_server_api_and_prefix_routing(tmp_path: Path) -> None:
             assert "image/svg+xml" in resp.headers.get("Content-Type", "")
             svg = resp.read().decode()
             assert "<svg" in svg
+        with urlopen(f"{base}/api/queue?project=demo-proj&offset=0&limit=3") as resp:
+            q_page1 = json.loads(resp.read().decode())
+            assert len(q_page1["queue"]) == 3
+            assert q_page1["total_waiting"] == 6
+            assert q_page1["has_more"] is True
+        with urlopen(f"{base}/api/queue?project=demo-proj&offset=3&limit=3") as resp:
+            q_page2 = json.loads(resp.read().decode())
+            assert len(q_page2["queue"]) == 3
+            assert q_page2["has_more"] is False
         with urlopen(f"{base}/api/queue?project=demo-proj&limit=10") as resp:
             q = json.loads(resp.read().decode())
             assert q["stats"]["waiting_count"] == 6

@@ -324,6 +324,20 @@ function clampFocus() {
   else if (state.focusedIndex < 0) state.focusedIndex = 0;
 }
 
+function updateProjectWaitingCount(count) {
+  const safe = Math.max(0, Number(count) || 0);
+  const proj = state.projects.find((p) => p.slug === state.project);
+  if (proj) proj.waiting_count = safe;
+  const sel = document.getElementById("projectSelect");
+  if (!sel) return;
+  for (const opt of sel.options) {
+    if (opt.value === state.project) {
+      opt.textContent = `${state.project} (${safe} waiting)`;
+      break;
+    }
+  }
+}
+
 function renderStats() {
   const bar = document.getElementById("statsBar");
   if (!state.data) { bar.textContent = "No project selected."; return; }
@@ -339,6 +353,7 @@ function renderStats() {
     `<span>Model: <strong>${esc(m.status || "baseline")}${acc}</strong></span>`,
     saving,
   ].filter(Boolean).join("");
+  updateProjectWaitingCount(s.waiting_count);
   updateUndoButton();
   updateRefreshButton();
 }
@@ -562,12 +577,51 @@ async function loadProjects() {
   };
 }
 
+async function prefetchRemainingPages(projectSlug, startOffset, myGen) {
+  let offset = startOffset;
+  while (state.project === projectSlug && myGen === state.syncGeneration) {
+    try {
+      const res = await fetch(
+        api(`/api/queue?project=${encodeURIComponent(projectSlug)}&offset=${offset}&limit=50`)
+      );
+      if (!res.ok) break;
+      const page = await res.json();
+      if (state.project !== projectSlug || myGen !== state.syncGeneration) break;
+      const incoming = (page.queue || []).filter(
+        (q) => !state.pendingAnsweredNames.has(q.name)
+      );
+      if (!incoming.length) break;
+      const existing = new Set((state.data?.queue || []).map((q) => q.name));
+      let added = 0;
+      for (const item of incoming) {
+        if (!existing.has(item.name)) {
+          state.data.queue.push(item);
+          existing.add(item.name);
+          added += 1;
+        }
+      }
+      if (added > 0 && state.view !== "history") render(false);
+      if (!page.has_more) break;
+      offset += (page.queue || []).length;
+    } catch (_err) {
+      break;
+    }
+  }
+}
+
 async function loadQueue() {
   if (!state.project) { render(); return; }
-  const res = await fetch(api(`/api/queue?project=${encodeURIComponent(state.project)}&limit=80`));
+  const slug = state.project;
+  const myGen = ++state.syncGeneration;
+  const res = await fetch(api(`/api/queue?project=${encodeURIComponent(slug)}&offset=0&limit=30`));
   state.data = await res.json();
+  state.pendingRefresh = null;
+  state.pendingRefreshCount = 0;
   clampFocus();
   render();
+  if (state.data.has_more) {
+    prefetchRemainingPages(slug, (state.data.queue || []).length, myGen);
+  }
 }
 
 async function loadHistory() {
@@ -591,20 +645,42 @@ function _countQueueDelta(currentQueue, nextQueue) {
 
 function _reconcileServerData(body, myGen) {
   if (myGen !== state.syncGeneration || !body) return;
-  if (state.data && body.stats) {
-    state.data.stats = {
-      ...body.stats,
-      waiting_count: (state.data.queue || []).length,
-    };
-  }
   const currentQueue = state.data?.queue || [];
   const nextQueue = (body.queue || []).filter(
     (q) => !state.pendingAnsweredNames.has(q.name)
   );
+  if (currentQueue.length === 0 && nextQueue.length > 0) {
+    // Empty screen: auto live-load new candidates immediately without requiring a click.
+    state.data = {
+      ...body,
+      queue: nextQueue,
+      stats: {
+        ...(body.stats || {}),
+        waiting_count: Math.max(nextQueue.length, Number((body.stats || {}).waiting_count || 0)),
+      },
+    };
+    state.pendingRefresh = null;
+    state.pendingRefreshCount = 0;
+    state.focusedIndex = 0;
+    if (state.view !== "history") render(false);
+    else renderStats();
+    showToast(`${nextQueue.length} new name${nextQueue.length === 1 ? "" : "s"} ready`);
+    if (body.has_more) {
+      prefetchRemainingPages(state.project, nextQueue.length, myGen);
+    }
+    return;
+  }
+  if (state.data && body.stats) {
+    const serverWaiting = Math.max(0, Number(body.stats.waiting_count || 0) - state.pendingAnsweredNames.size);
+    state.data.stats = {
+      ...body.stats,
+      waiting_count: serverWaiting,
+    };
+  }
   const changes = _countQueueDelta(currentQueue, nextQueue);
-  if (changes > 0 || (currentQueue.length === 0 && nextQueue.length > 0)) {
+  if (changes > 0) {
     state.pendingRefresh = body;
-    state.pendingRefreshCount = changes || nextQueue.length;
+    state.pendingRefreshCount = changes;
   }
   renderStats();
 }
@@ -759,17 +835,23 @@ function undoLast() {
 document.getElementById("btnUndo").onclick = () => undoLast();
 document.getElementById("btnRefreshRanking").onclick = () => applyPendingRefresh();
 
+let _pollTicks = 0;
 setInterval(async () => {
   if (!state.project || state.inFlight > 0 || document.hidden) return;
+  _pollTicks += 1;
+  const isEmpty = (state.data?.queue || []).length === 0;
+  if (!isEmpty && _pollTicks % 6 !== 0) return;
   try {
-    const res = await fetch(api(`/api/queue?project=${encodeURIComponent(state.project)}&limit=80`));
+    const res = await fetch(
+      api(`/api/queue?project=${encodeURIComponent(state.project)}&offset=0&limit=30`)
+    );
     if (!res.ok) return;
     const body = await res.json();
     _reconcileServerData(body, state.syncGeneration);
   } catch (_err) {
     // Ignore transient poll errors
   }
-}, 30000);
+}, 5000);
 
 document.querySelectorAll(".tab").forEach((t) => {
   t.onclick = () => {
