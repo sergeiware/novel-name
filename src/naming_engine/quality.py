@@ -149,6 +149,7 @@ SHORT_COMPOUND_PREFIXES = (
     "hay",
     "inn",
     "tan",
+    "bed",
 )
 SHORT_COMPOUND_SUFFIXES = (
     "box",
@@ -172,6 +173,7 @@ SHORT_COMPOUND_SUFFIXES = (
     "bed",
     "arm",
     "rig",
+    "lot",
 )
 ALWAYS_BAD_SUBSTRINGS = ("fail", "null", "dud", "bad", "ugh", "lash", "comic", "sex")
 COINED_BAD_SUBSTRINGS = ("cant", "err", "rot")
