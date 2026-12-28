@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 from naming_engine.cli import app
 from naming_engine.models import CandidateSeed, CollisionResult
 from naming_engine.online_learner import OnlineTasteModel
-from naming_engine.review_queue import get_ranked_queue, submit_answer
+from naming_engine.review_queue import get_ranked_queue, list_projects_summary, submit_answer
 from naming_engine.storage.adapter import StorageAdapter
 from naming_engine.web_ui import create_review_server
 
@@ -53,7 +53,61 @@ def _seed_project(tmp_path: Path) -> tuple[StorageAdapter, str]:
             for seed, _ in seeds
         ]
     )
+    for cand in store.list_candidates(pid):
+        meta = cand.get("generation_meta") or {}
+        meaning = str(meta.get("meaning") or "clean fit")
+        store.record_evaluation(
+            cand["id"],
+            model_id="meaning-judge-v1",
+            composite_score=85.0,
+            rubric_scores={"meaning_fit": 85.0, "passed": True},
+            rationale=f"Fits the project: {meaning}.",
+        )
     return store, db_url
+
+
+def test_unjudged_and_heuristic_candidates_are_excluded_from_queue(tmp_path: Path) -> None:
+    db_url = f"sqlite:///{tmp_path / 'gate.db'}"
+    store = StorageAdapter(db_url=db_url)
+    store.init_db()
+    proj = store.create_project("gate-proj", "oss-creative", {"description": "Gate test"})
+    pid = proj["id"]
+    seeds = [
+        (CandidateSeed(name="unjudged", generator_name="lexicon", generation_meta={}), 0.9),
+        (CandidateSeed(name="heuronly", generator_name="lexicon", generation_meta={}), 0.9),
+        (CandidateSeed(name="noline", generator_name="lexicon", generation_meta={}), 0.9),
+        (CandidateSeed(name="failedmeaning", generator_name="lexicon", generation_meta={}), 0.9),
+        (CandidateSeed(name="goodfit", generator_name="lexicon", generation_meta={}), 0.85),
+    ]
+    store.upsert_candidates(pid, seeds, stage_status="verified_clean")
+    by_name = {c["normalized_name"]: c["id"] for c in store.list_candidates(pid)}
+    store.record_evaluation(
+        by_name["heuronly"],
+        model_id="heuristic-judge-v1",
+        composite_score=95.0,
+        rubric_scores={"context_fit": 99.0},
+        rationale="Form-only heuristic score.",
+    )
+    store.record_evaluation(
+        by_name["failedmeaning"],
+        model_id="meaning-judge-v1",
+        composite_score=30.0,
+        rubric_scores={"meaning_fit": 20.0, "passed": False},
+        rationale="Does not fit the domain.",
+    )
+    store.record_evaluation(
+        by_name["goodfit"],
+        model_id="meaning-judge-v1",
+        composite_score=86.0,
+        rubric_scores={"meaning_fit": 86.0, "passed": True},
+        rationale="Captures the modular frame concept cleanly.",
+    )
+
+    q = get_ranked_queue(store, "gate-proj", limit=20)
+    assert [item["name"] for item in q["queue"]] == ["goodfit"]
+    assert q["stats"]["waiting_count"] == 1
+    summary = {p["slug"]: p for p in list_projects_summary(store)}
+    assert summary["gate-proj"]["waiting_count"] == 1
 
 
 def test_answered_name_never_returns_and_reranks_waiting_queue(tmp_path: Path) -> None:

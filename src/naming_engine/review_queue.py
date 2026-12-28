@@ -207,6 +207,27 @@ def build_online_model(
     return model
 
 
+def _has_meaning_evaluation(eval_info: dict[str, Any] | None) -> bool:
+    """Require a non-heuristic meaning evaluation with a plain fit-reason line."""
+    if not eval_info:
+        return False
+    model_id = str(eval_info.get("model_id") or "").strip().lower()
+    if not model_id or model_id.startswith(("heuristic", "stub", "dummy", "baseline")):
+        return False
+    rationale = str(eval_info.get("rationale") or "").strip()
+    if not rationale:
+        return False
+    rubric = eval_info.get("rubric_scores")
+    if isinstance(rubric, dict):
+        if rubric.get("passed") is False or rubric.get("rejected") is True:
+            return False
+        verdict = str(rubric.get("verdict") or "").strip().lower()
+        if verdict in {"reject", "rejected", "fail", "failed", "drop"}:
+            return False
+    comp = eval_info.get("composite_score")
+    return isinstance(comp, (int, float)) and float(comp) > 0.0
+
+
 def get_ranked_queue(
     store: StorageAdapter,
     project_slug: str,
@@ -252,7 +273,9 @@ def get_ranked_queue(
             continue
         dict_info = dictation_map.get(c["id"])
         eval_info = evals_map.get(c["id"]) or {}
-        rationale = str(eval_info.get("rationale") or "")
+        if not _has_meaning_evaluation(eval_info):
+            continue
+        rationale = str(eval_info.get("rationale") or "").strip()
         meta = c.get("generation_meta") or {}
         meaning, origin, domain = _extract_meaning_and_origin(meta, rationale)
 
@@ -414,7 +437,9 @@ def list_projects_summary(store: StorageAdapter) -> list[dict[str, Any]]:
         counts = store.project_counts(proj["id"])
         reviewed = store.get_reviewed_names(proj["id"])
         ready = store.list_candidates(proj["id"], stage_statuses=list(QUEUE_READY_STATUSES))
-        waiting = sum(1 for c in ready if c["normalized_name"] not in reviewed)
+        unreviewed = [c for c in ready if c["normalized_name"] not in reviewed]
+        evals_map = store.get_latest_evaluations([c["id"] for c in unreviewed])
+        waiting = sum(1 for c in unreviewed if _has_meaning_evaluation(evals_map.get(c["id"])))
         summary.append(
             {
                 "slug": proj["slug"],
