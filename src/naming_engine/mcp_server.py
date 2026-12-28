@@ -97,6 +97,7 @@ TOOLS: list[dict[str, Any]] = [
                 "names": {"type": "array", "items": {"type": "string"}},
                 "profile": {"type": "string"},
                 "surfaces": {"type": "array", "items": {"type": "string"}},
+                "suite_anchors": {"type": "array", "items": {"type": "string"}},
                 "include_dictation": {"type": "boolean"},
             },
             "required": ["names"],
@@ -175,6 +176,7 @@ def _call_tool(storage: StorageAdapter, name: str, args: dict[str, Any]) -> dict
             list(args["names"]),
             profile=str(args.get("profile") or "oss-creative"),
             surfaces=args.get("surfaces"),
+            suite_anchors=args.get("suite_anchors"),
             include_dictation=bool(args.get("include_dictation", False)),
         )
 
