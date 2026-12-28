@@ -3,13 +3,13 @@ description: Web / TypeScript UI apps and packages (npm + Homebrew + GitHub; no 
 required_surfaces: [npm]
 max_syllables: 2
 generators:
+  - lexicon_miner
   - creative_riffer
-  - brand_synth
-  - wikidata_miner
-  - wikipedia_miner
-  - datamuse_expander
-  - wiktionary_miner
   - wordnet_walker
+  - datamuse_expander
+  - wikipedia_miner
+  - wiktionary_miner
+  - wikidata_miner
 prefilter:
   min_length: 4
   max_length: 9
