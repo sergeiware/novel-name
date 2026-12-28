@@ -41,6 +41,12 @@ from naming_engine.meaning_fit import (
 from naming_engine.models import CandidateSeed, Ranking
 from naming_engine.pipeline import open_project
 from naming_engine.ranking import BLOCKING_COLLISION_STATUSES, score_candidate_composite
+from naming_engine.stage_cache import (
+    default_stage_versions,
+    make_checkpoint_row,
+    recompute_stale_stages,
+    record_verification_checkpoints,
+)
 from naming_engine.storage.adapter import NOT_TESTED, StorageAdapter
 from naming_engine.verifiers import (
     DEFAULT_USER_AGENT,
@@ -330,6 +336,7 @@ def run_industrial_sweep(
     verifiers_override: dict[str, VerifierAdapter] | None = None,
     dictation_fn: Callable[[list[str], dict[str, Any]], list[DictationResult]] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    recompute_stale_first: bool = True,
 ) -> dict[str, Any]:
     """Run a resumable industrial sweep with local snapshots, hard gates, and stage receipts."""
     if store.get_project(slug) is None:
@@ -338,6 +345,22 @@ def run_industrial_sweep(
     brief = proj["brief_json"] or {}
     tone = (brief.get("frame") or {}).get("tone_profile", "organic_grounded")
     eff_max_syl = profile.max_syllables if max_syllables is None else max_syllables
+    stage_versions = default_stage_versions(profile_dictation=profile.dictation)
+
+    stale_recompute_report: dict[str, Any] | None = None
+    if recompute_stale_first and words_override is None:
+        stale_recompute_report = recompute_stale_stages(
+            store,
+            slug,
+            limit=verify_batch_limit,
+            meaning_judge=meaning_judge,
+            min_embedding_score=min_embedding_score,
+            min_judge_score=min_judge_score,
+            judge_callable=judge_callable,
+            verifiers_override=verifiers_override,
+            dictation_fn=dictation_fn,
+            transport=transport,
+        )
 
     t_start = time.monotonic()
     index_sync_report: dict[str, Any] | None = None
@@ -498,6 +521,20 @@ def run_industrial_sweep(
         stage_status="filtered",
         rankings=rankings,
     )
+    if local_survivors:
+        store.upsert_stage_checkpoints(
+            [
+                make_checkpoint_row(
+                    seed.normalized_name,
+                    "phonetic_quality",
+                    project_id=proj["id"],
+                    stage_version=stage_versions["phonetic_quality"],
+                    status="passed",
+                    payload={"quality_score": q_score, **seed.generation_meta},
+                )
+                for seed, q_score in local_survivors
+            ]
+        )
     t_local_stage = round(time.monotonic() - t0, 3)
 
     # Stage 1b & 1c: Meaning-fit embedding + optional batched judge BEFORE network/dictation.
@@ -583,6 +620,18 @@ def run_industrial_sweep(
                         store.update_candidate_status(cand["id"], "disqualified")
         else:
             meaning_survivor_names = [item.name for item in embedding_survivors]
+        meaning_ckpts = [
+            make_checkpoint_row(
+                item.name,
+                "meaning_fit",
+                project_id=proj["id"],
+                stage_version=stage_versions["meaning_fit"],
+                status="passed" if item.passed else "failed",
+                payload=item.as_dict(),
+            )
+            for item in (judged_results if judged_results else emb_scores)
+        ]
+        store.upsert_stage_checkpoints(meaning_ckpts)
     t_meaning_stage = round(time.monotonic() - t0, 3)
 
     t0 = time.monotonic()
@@ -598,6 +647,7 @@ def run_industrial_sweep(
         ver_results = asyncio.run(
             runner.verify_names(meaning_survivor_names, surfaces_override=surfaces)
         )
+        record_verification_checkpoints(store, ver_results, versions=stage_versions)
         for name in meaning_survivor_names:
             cand = store.get_candidate_by_name(proj["id"], name)
             if cand is None:
@@ -615,6 +665,7 @@ def run_industrial_sweep(
     if run_dictation and network_survivor_names:
         d_settings = dictation_settings(profile.dictation)
         runner_fn = dictation_fn if dictation_fn is not None else check_names
+        dict_ckpts: list[dict[str, Any]] = []
         for d_res in runner_fn(network_survivor_names, d_settings):
             dictation_counts[d_res.status] = dictation_counts.get(d_res.status, 0) + 1
             cand = store.get_candidate_by_name(proj["id"], d_res.name)
@@ -628,6 +679,18 @@ def run_industrial_sweep(
                 dictation_rejected[d_res.name] = gate_reasons
                 for r in gate_reasons:
                     dropped_by_reason[r] = dropped_by_reason.get(r, 0) + 1
+            if d_res.status != "not_tested":
+                dict_ckpts.append(
+                    make_checkpoint_row(
+                        d_res.name,
+                        "dictation",
+                        project_id=proj["id"],
+                        stage_version=stage_versions["dictation"],
+                        status="passed" if not gate_reasons else "failed",
+                        payload={"dictation": d_res.as_dict(), "gate_reasons": gate_reasons},
+                    )
+                )
+        store.upsert_stage_checkpoints(dict_ckpts)
     t_dictation_stage = round(time.monotonic() - t0, 3)
 
     t0 = time.monotonic()
@@ -647,6 +710,24 @@ def run_industrial_sweep(
         max_frequency_rank=max_frequency_rank,
         domain_allowlist=domain_allowlist,
     )
+    if survivor_report["survivors"]:
+        store.upsert_stage_checkpoints(
+            [
+                make_checkpoint_row(
+                    s["name"],
+                    "ranking",
+                    project_id=proj["id"],
+                    stage_version=stage_versions["ranking"],
+                    status="passed",
+                    payload={
+                        "composite_score": s["composite_score"],
+                        "quality_score": s["quality_score"],
+                        "dictation_score": s["dictation_score"],
+                    },
+                )
+                for s in survivor_report["survivors"]
+            ]
+        )
     t_receipt_stage = round(time.monotonic() - t0, 3)
     t_total = round(time.monotonic() - t_start, 3)
 
@@ -654,6 +735,7 @@ def run_industrial_sweep(
         "project": slug,
         "profile": profile.name,
         "run_id": run_id,
+        "stale_recomputed": stale_recompute_report,
         "index_sync": index_sync_report,
         "snapshots": snapshots.summary(),
         "cursor": {

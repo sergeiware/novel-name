@@ -169,6 +169,21 @@ corpus_sources = Table(
     Column("synced_at", DateTime(timezone=True), nullable=False),
 )
 
+stage_checkpoints = Table(
+    "stage_checkpoints",
+    metadata,
+    Column("candidate_name", Text, primary_key=True),
+    Column("project_id", Text, primary_key=True, default=""),
+    Column("stage_name", Text, primary_key=True),
+    Column("stage_version", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("payload_json", JSON, nullable=False),
+    Column("computed_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=True),
+    Column("invalidated_at", DateTime(timezone=True), nullable=True),
+    Column("invalidation_reason", Text, nullable=False, default=""),
+)
+
 Index("ix_candidates_project_status", candidates.c.project_id, candidates.c.stage_status)
 Index("ix_collision_cache_expires", collision_cache.c.expires_at)
 Index("ix_human_reviews_candidate", human_reviews.c.candidate_id)
@@ -178,3 +193,19 @@ Index("ix_feedback_history_project", feedback_history.c.project_id, feedback_his
 Index("ix_lexical_corpus_word", lexical_corpus.c.word)
 Index("ix_lexical_corpus_lang_field", lexical_corpus.c.language, lexical_corpus.c.field)
 Index("ix_lexical_corpus_source", lexical_corpus.c.source)
+Index(
+    "ix_stage_checkpoints_project_stage_status",
+    stage_checkpoints.c.project_id,
+    stage_checkpoints.c.stage_name,
+    stage_checkpoints.c.status,
+)
+Index(
+    "ix_stage_checkpoints_stage_version",
+    stage_checkpoints.c.stage_name,
+    stage_checkpoints.c.stage_version,
+)
+Index(
+    "ix_stage_checkpoints_candidate_stage",
+    stage_checkpoints.c.candidate_name,
+    stage_checkpoints.c.stage_name,
+)

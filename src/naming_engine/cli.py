@@ -12,7 +12,7 @@ from typing import Any
 import typer
 import yaml
 
-from naming_engine import adhoc, corpora, pipeline, review_queue, sweep, web_ui
+from naming_engine import adhoc, corpora, pipeline, review_queue, stage_cache, sweep, web_ui
 from naming_engine.eval_suite import run_eval_suite
 from naming_engine.generators import list_generators
 from naming_engine.lexicon import WordNetUnavailableError
@@ -1393,6 +1393,108 @@ def cmd_corpora_status(
         typer.echo(
             f"  {src['source']:<20} lang={src['language']:<5} license={src['license']:<12} "
             f"raw={src['raw_count']:<7} kept={src['kept_count']:<7} dump={mb:.1f} MiB"
+        )
+
+
+@app.command("invalidate")
+def cmd_invalidate(
+    stage: str = typer.Option(
+        ...,
+        "--stage",
+        "-s",
+        help=(
+            "Stage to invalidate: phonetic_quality, meaning_fit, registry_tier1, "
+            "registry_tier2, web_brand, dictation, or ranking."
+        ),
+    ),
+    project: str | None = typer.Option(
+        None, "--project", "-p", help="Project slug (required for project-scoped stages)."
+    ),
+    name: list[str] = typer.Option(
+        [], "--name", help="Optional candidate name(s) to invalidate (repeatable)."
+    ),
+    reason: str = typer.Option("", "--reason", help="Why this stage is being invalidated."),
+    json_output: bool = typer.Option(False, "--json", help="Print JSON report."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+    schema: str | None = typer.Option(None, "--schema", help="Postgres schema name."),
+) -> None:
+    """Selectively mark one pipeline stage stale without invalidating valid stages."""
+    store = _storage(db, schema=schema)
+    payload = _run(
+        lambda: stage_cache.invalidate_stage(
+            store,
+            stage,
+            project_slug=project,
+            names=name or None,
+            reason=reason,
+        )
+    )
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    typer.echo(
+        f"Invalidated stage={payload['stage']} ({payload['scope']}) "
+        f"count={payload['invalidated_count']} reason={payload['reason']}"
+    )
+
+
+@app.command("stages-status")
+def cmd_stages_status(
+    project: str | None = typer.Option(None, "--project", "-p", help="Optional project slug."),
+    json_output: bool = typer.Option(False, "--json", help="Print JSON status."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+    schema: str | None = typer.Option(None, "--schema", help="Postgres schema name."),
+) -> None:
+    """Show per-stage versioned checkpoint counts (valid, stale, version mismatch, expired)."""
+    store = _storage(db, schema=schema)
+    payload = _run(lambda: stage_cache.stages_status(store, project_slug=project))
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    typer.echo(f"Stage checkpoints (project={payload['project'] or 'all'}):")
+    for st_name, info in payload["stages"].items():
+        typer.echo(
+            f"  {st_name:<18} ver={info['current_version']:<12} "
+            f"valid={info['valid']:<6} stale={info['stale']:<5} "
+            f"mismatch={info['version_mismatch']:<5} expired={info['expired']:<5}"
+        )
+
+
+@app.command("recompute-stale")
+def cmd_recompute_stale(
+    project: str = typer.Option(..., "--project", "-p", help="Project slug."),
+    stage: list[str] = typer.Option(
+        [], "--stage", "-s", help="Specific stage(s) to recompute (repeatable)."
+    ),
+    limit: int = typer.Option(60, "--limit", "-n", help="Max stale candidates per stage."),
+    meaning_judge: str = typer.Option(
+        "none", "--meaning-judge", help="Meaning judge backend: none or codex."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print JSON summary."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+    schema: str | None = typer.Option(None, "--schema", help="Postgres schema name."),
+) -> None:
+    """Recompute only stale, expired, or version-mismatched stages while reusing valid stages."""
+    store = _storage(db, schema=schema)
+    payload = _run(
+        lambda: stage_cache.recompute_stale_stages(
+            store,
+            project,
+            stages=stage or None,
+            limit=limit,
+            meaning_judge=meaning_judge,
+        )
+    )
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    typer.echo(
+        f"Recomputed stale stages for {project} (candidates={payload['checked_candidates']}):"
+    )
+    for st_name in payload["recomputed_by_stage"]:
+        typer.echo(
+            f"  {st_name:<18} reused={payload['reused_by_stage'][st_name]:<6} "
+            f"recomputed={payload['recomputed_by_stage'][st_name]:<6}"
         )
 
 
