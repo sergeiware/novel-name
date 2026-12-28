@@ -38,6 +38,9 @@
       --like-bg: rgba(22, 163, 74, 0.12);
       --maybe-bg: rgba(217, 119, 6, 0.12);
       --no-bg: rgba(220, 38, 38, 0.12);
+      --ok: #15803d;
+      --warn: #b45309;
+      --bad: #b91c1c;
     }
   }
   * { box-sizing: border-box; }
@@ -54,10 +57,11 @@
     display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
     justify-content: space-between; margin-bottom: 12px;
   }
-  .brand { font-weight: 700; font-size: 1.05rem; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; }
+  .brand { font-weight: 700; font-size: 1.05rem; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; }
+  .brand > span { white-space: nowrap; flex-shrink: 0; }
   select, input[type="text"] {
     background: var(--surface); color: var(--text); border: 1px solid var(--border);
-    border-radius: 10px; padding: 8px 12px; font-size: 0.95rem;
+    border-radius: 10px; padding: 8px 12px; font-size: 0.95rem; max-width: 100%; min-width: 0;
   }
   .tabs { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 3px; gap: 3px; }
   .tab {
@@ -335,7 +339,7 @@ function renderList() {
           <button type="button" class="btn-sm" data-speak="${esc(item.name)}">🔊</button>
           <span class="pill">${item.queue_score.toFixed(1)}</span>
         </div>
-        <div class="meta-line" style="margin:6px 0 6px;">${esc(item.meaning || item.rationale || `${item.length} letters · ${item.syllables} syl`)}</div>
+        <div class="meta-line" style="margin:6px 0 6px;">${esc([item.meaning, item.origin ? `Origin: ${item.origin}` : ""].filter(Boolean).join(" · ") || `${item.length} letters · ${item.syllables} syl`)}</div>
         <div class="receipts" style="margin:0;">${renderReceipts(item)}</div>
       </div>
       <div class="list-acts">
