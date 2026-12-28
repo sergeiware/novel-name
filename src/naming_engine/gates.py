@@ -661,8 +661,29 @@ def check_phonetics_gate(
     return reasons, report.overall
 
 
+def _extract_misheard_tokens(misheard: Sequence[Any]) -> tuple[list[str], bool]:
+    """Return (tokens, is_structured_dicts) extracted from dictation misheard entries."""
+    tokens: list[str] = []
+    structured = False
+    for entry in misheard:
+        if isinstance(entry, dict):
+            structured = True
+            said_set = set(re.findall(r"[a-z]+", str(entry.get("said") or "").lower()))
+            heard = re.findall(r"[a-z]+", str(entry.get("heard") or "").lower())
+            tokens.extend(w for w in heard if w not in said_set)
+        else:
+            tok = str(entry).strip().lower()
+            if tok:
+                tokens.append(tok)
+    return tokens, structured
+
+
 def check_dictation_gate(dictation_info: dict[str, Any] | None) -> list[str]:
-    """Hard dictation gate: a name dictation hears as a common word or fails to hear fails."""
+    """Hard dictation gate: fail on common-word collision or unrecoverable garbling.
+
+    Coined words that Whisper transcribes as non-common-word spellings (safe for a
+    dictation replacement rule) pass the hard gate while keeping their real dictation score.
+    """
     if not dictation_info:
         return ["dictation_not_tested"]
     status = str(dictation_info.get("status") or "not_tested")
@@ -672,17 +693,34 @@ def check_dictation_gate(dictation_info: dict[str, Any] | None) -> list[str]:
         return []
     misheard = dictation_info.get("misheard") or []
     cmu = cmu_entries()
-    common_hits = [
-        w
-        for m in misheard
-        if (w := str(m).strip().lower()) and (w in COMMON_SPOKEN_WORDS or w in cmu)
-    ]
-    if common_hits:
-        return [f"dictation_common_word_collision:{common_hits[0]}"]
+    tokens, structured = _extract_misheard_tokens(misheard)
+    if not structured:
+        common_hits = [w for w in tokens if w in COMMON_SPOKEN_WORDS or w in cmu]
+        if common_hits:
+            return [f"dictation_common_word_collision:{common_hits[0]}"]
+        if dictation_info.get("replacement_safe") and dictation_info.get("suggested_replacement"):
+            return []
+        first_mis = tokens[0] if tokens else status
+        return [f"dictation_failed:{first_mis}"]
+
+    total = max(1, int(dictation_info.get("total") or len(misheard)))
+    common_trial_hits: list[str] = []
+    for entry in misheard:
+        if not isinstance(entry, dict):
+            continue
+        said_set = set(re.findall(r"[a-z]+", str(entry.get("said") or "").lower()))
+        heard_words = re.findall(r"[a-z]+", str(entry.get("heard") or "").lower())
+        diff = [w for w in heard_words if w not in said_set]
+        hit = next((w for w in diff if w in COMMON_SPOKEN_WORDS), None)
+        if hit is not None:
+            common_trial_hits.append(hit)
+    if len(common_trial_hits) * 2 >= total:
+        return [f"dictation_common_word_collision:{common_trial_hits[0]}"]
     if dictation_info.get("replacement_safe") and dictation_info.get("suggested_replacement"):
         return []
-    first_mis = str(misheard[0]).strip().lower() if misheard else status
-    return [f"dictation_failed:{first_mis}"]
+    if tokens:
+        return []
+    return [f"dictation_failed:{status}"]
 
 
 def evaluate_local_gates(

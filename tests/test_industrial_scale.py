@@ -170,6 +170,26 @@ def test_hard_gates_length_frequency_owned_phonetics_and_dictation(tmp_path: Pat
     }
     assert check_dictation_gate(bad_dict) == ["dictation_common_word_collision:goat"]
     assert check_dictation_gate({"status": "passed", "heard": 6, "total": 6}) == []
+    coined_dict = {
+        "status": "failed",
+        "heard": 2,
+        "total": 4,
+        "misheard": [
+            {"said": "Open the tecta repo.", "heard": "Open the Tector repo."},
+            {"said": "Restart tecta now.", "heard": "Restart Tector now."},
+        ],
+    }
+    assert check_dictation_gate(coined_dict) == []
+    common_collision_dict = {
+        "status": "failed",
+        "heard": 0,
+        "total": 4,
+        "misheard": [
+            {"said": "Open the korn repo.", "heard": "Open the work repo."},
+            {"said": "Restart korn now.", "heard": "Restart work now."},
+        ],
+    }
+    assert check_dictation_gate(common_collision_dict) == ["dictation_common_word_collision:work"]
 
     from naming_engine.gates import check_taste_gate
 
