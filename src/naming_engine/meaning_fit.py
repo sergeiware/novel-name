@@ -680,12 +680,15 @@ def judge_meaning_comparative(
             "You are a strict comparative product-naming evaluator.",
             "Compare these candidates AGAINST EACH OTHER against the liked and rejected anchors.",
             "Keep ONLY names a founder who liked those examples could plausibly shortlist.",
-            "Reject obscure foreign words without an accessible story, awkward phonetics, "
-            "unrelated everyday nouns, or weak fits.",
-            "For each candidate, give a comparative score 0-100, pass (true if >= 65), and "
-            "ONE standalone plain-English line (max 110 chars) explaining THIS word's actual "
-            "meaning/story for the project. Do NOT mention other anchor names in `reason`, and "
-            "NEVER use filler ('crisp', 'two beats', 'pairs cleanly with', 'easy to say').",
+            "Reject obscure foreign words without an accessible story, awkward or uncertain "
+            "pronunciation, past-tense -ed forms, spare-part hardware compounds, equipment "
+            "acronyms, glitch/error/death connotations, unrelated everyday nouns, or stretched "
+            "single-feature analogies that do not fit the whole platform.",
+            "For each candidate, give a comparative score 0-100, pass (true ONLY if >= 72 and "
+            "genuinely shortlist-worthy), and ONE standalone plain-English line (max 110 chars) "
+            "explaining THIS word's actual meaning/story for the project. Do NOT mention other "
+            "anchor names in `reason`, and NEVER use filler ('crisp', 'two beats', "
+            "'pairs cleanly with', 'easy to say').",
             "",
             f"Project brief: {brief_text}",
         ]
