@@ -37,10 +37,12 @@ from naming_engine.storage.schema import (
     candidate_rankings,
     candidates,
     collision_cache,
+    corpus_sources,
     dictation_checks,
     feedback_history,
     generation_runs,
     human_reviews,
+    lexical_corpus,
     metadata,
     projects,
     taste_rules,
@@ -848,3 +850,170 @@ class StorageAdapter:
             return
         with self.engine.begin() as conn:
             self._replace_rankings(conn, project_id, rankings)
+
+    def upsert_lexical_entries(
+        self,
+        entries: list[dict[str, Any]],
+        *,
+        chunk_size: int = 1000,
+    ) -> int:
+        """Bulk upsert lexical_corpus rows into the shared SQLite/Postgres store."""
+        if not entries:
+            return 0
+        now = _utc_now()
+        deduped: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for item in entries:
+            word = str(item.get("word") or "").strip().lower()
+            source = str(item.get("source") or "").strip()
+            language = str(item.get("language") or "en").strip().lower()
+            if not word or not source:
+                continue
+            deduped[(word, source, language)] = {
+                "word": word,
+                "source": source,
+                "language": language,
+                "meaning": str(item.get("meaning") or "")[:300],
+                "sound_spelling": str(item.get("sound_spelling") or "")[:120],
+                "license": str(item.get("license") or ""),
+                "field": str(item.get("field") or "general").strip().lower() or "general",
+                "pos": str(item.get("pos") or "").strip().lower(),
+                "roots_json": dict(item.get("roots_json") or {}),
+                "synced_at": item.get("synced_at") or now,
+            }
+        rows = list(deduped.values())
+        if not rows:
+            return 0
+
+        if self.dialect == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert as dialect_insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert as dialect_insert
+
+        with self.engine.begin() as conn:
+            for offset in range(0, len(rows), chunk_size):
+                batch = rows[offset : offset + chunk_size]
+                stmt = dialect_insert(lexical_corpus).values(batch)
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["word", "source", "language"],
+                    set_={
+                        "meaning": stmt.excluded.meaning,
+                        "sound_spelling": stmt.excluded.sound_spelling,
+                        "license": stmt.excluded.license,
+                        "field": stmt.excluded.field,
+                        "pos": stmt.excluded.pos,
+                        "roots_json": stmt.excluded.roots_json,
+                        "synced_at": stmt.excluded.synced_at,
+                    },
+                )
+                conn.execute(stmt)
+        return len(rows)
+
+    def upsert_corpus_source(self, receipt: dict[str, Any]) -> None:
+        source = str(receipt.get("source") or "").strip()
+        if not source:
+            return
+        row = {
+            "source": source,
+            "language": str(receipt.get("language") or ""),
+            "url": str(receipt.get("url") or ""),
+            "license": str(receipt.get("license") or ""),
+            "dump_path": str(receipt.get("dump_path") or ""),
+            "dump_bytes": int(receipt.get("dump_bytes") or 0),
+            "raw_count": int(receipt.get("raw_count") or 0),
+            "kept_count": int(receipt.get("kept_count") or 0),
+            "synced_at": receipt.get("synced_at") or _utc_now(),
+        }
+        if self.dialect == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert as dialect_insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert as dialect_insert
+
+        with self.engine.begin() as conn:
+            stmt = dialect_insert(corpus_sources).values([row])
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["source"],
+                set_={
+                    "language": stmt.excluded.language,
+                    "url": stmt.excluded.url,
+                    "license": stmt.excluded.license,
+                    "dump_path": stmt.excluded.dump_path,
+                    "dump_bytes": stmt.excluded.dump_bytes,
+                    "raw_count": stmt.excluded.raw_count,
+                    "kept_count": stmt.excluded.kept_count,
+                    "synced_at": stmt.excluded.synced_at,
+                },
+            )
+            conn.execute(stmt)
+
+    def list_corpus_sources(self) -> list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            rows = (
+                conn.execute(select(corpus_sources).order_by(corpus_sources.c.source.asc()))
+                .mappings()
+                .all()
+            )
+            return [dict(r) for r in rows]
+
+    def iter_lexical_corpus(
+        self,
+        *,
+        languages: list[str] | None = None,
+        fields: list[str] | None = None,
+        sources: list[str] | None = None,
+        include_coined: bool = True,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        stmt = select(lexical_corpus)
+        if languages:
+            stmt = stmt.where(lexical_corpus.c.language.in_([lang.lower() for lang in languages]))
+        if fields:
+            stmt = stmt.where(lexical_corpus.c.field.in_([f.lower() for f in fields]))
+        if sources:
+            stmt = stmt.where(lexical_corpus.c.source.in_(sources))
+        if not include_coined:
+            stmt = stmt.where(lexical_corpus.c.source != "coined")
+        stmt = stmt.order_by(
+            lexical_corpus.c.word.asc(),
+            lexical_corpus.c.source.asc(),
+            lexical_corpus.c.language.asc(),
+        )
+        if limit is not None:
+            stmt = stmt.limit(limit)
+        with self.engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings().all()]
+
+    def lexical_corpus_summary(self) -> dict[str, Any]:
+        with self.engine.connect() as conn:
+            total = int(
+                conn.execute(select(func.count()).select_from(lexical_corpus)).scalar() or 0
+            )
+            distinct_words = int(
+                conn.execute(select(func.count(func.distinct(lexical_corpus.c.word)))).scalar() or 0
+            )
+            by_source = {
+                str(s): int(c)
+                for s, c in conn.execute(
+                    select(lexical_corpus.c.source, func.count()).group_by(lexical_corpus.c.source)
+                ).all()
+            }
+            by_language = {
+                str(lang): int(c)
+                for lang, c in conn.execute(
+                    select(lexical_corpus.c.language, func.count()).group_by(
+                        lexical_corpus.c.language
+                    )
+                ).all()
+            }
+            by_field = {
+                str(f): int(c)
+                for f, c in conn.execute(
+                    select(lexical_corpus.c.field, func.count()).group_by(lexical_corpus.c.field)
+                ).all()
+            }
+        return {
+            "total_rows": total,
+            "distinct_words": distinct_words,
+            "by_source": by_source,
+            "by_language": by_language,
+            "by_field": by_field,
+        }

@@ -12,7 +12,7 @@ from typing import Any
 import typer
 import yaml
 
-from naming_engine import adhoc, pipeline, review_queue, sweep, web_ui
+from naming_engine import adhoc, corpora, pipeline, review_queue, sweep, web_ui
 from naming_engine.eval_suite import run_eval_suite
 from naming_engine.generators import list_generators
 from naming_engine.lexicon import WordNetUnavailableError
@@ -1278,6 +1278,122 @@ def cmd_queue_status(
         f"survivors/hr={s['survivors_per_hour']} liked={s['liked_share']}% "
         f"(recent20={s['recent_liked_share']}%) model={s['model']['status']}"
     )
+
+
+@app.command("sync-corpora")
+def cmd_sync_corpora(
+    sources: str | None = typer.Option(
+        None,
+        "--sources",
+        help=(
+            "Comma-separated sources (e.g. oewn,wikipedia:glossary,"
+            "kaikki:it,kaikki:la,kaikki:ja,coined)."
+        ),
+    ),
+    languages: str | None = typer.Option(
+        None,
+        "--languages",
+        help="Shortcut: comma-separated Kaikki language codes (e.g. it,la,el,ja,es,fr,de,fi,en).",
+    ),
+    glossary_limit: int = typer.Option(
+        50, "--glossary-limit", help="Max Wikipedia Glossary of * pages to sync."
+    ),
+    dump_dir: Path | None = typer.Option(
+        None,
+        "--dump-dir",
+        help="Raw dump directory (default: /mnt/data4t/novel-name-corpora or ~/.cache).",
+    ),
+    cache_dir: Path | None = typer.Option(
+        None, "--cache-dir", help="Local registry snapshot cache directory."
+    ),
+    min_length: int = typer.Option(4, "--min-length", help="Minimum word length."),
+    max_length: int = typer.Option(9, "--max-length", help="Maximum word length."),
+    max_syllables: int = typer.Option(2, "--max-syllables", help="Maximum syllable count."),
+    skip_registry_filter: bool = typer.Option(
+        False, "--skip-registry-filter", help="Skip O(1) local registry snapshot filtering."
+    ),
+    max_per_source: int | None = typer.Option(
+        None, "--max-per-source", help="Optional raw item cap per source."
+    ),
+    force: bool = typer.Option(
+        False, "--force", help="Re-download raw dumps even if already cached on disk."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print full sync report as JSON."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+    schema: str | None = typer.Option(None, "--schema", help="Postgres schema name."),
+) -> None:
+    """Ingest open lexical datasets into the shared lexical_corpus table with bulk pre-filtering."""
+    parsed_sources: list[str] | None = None
+    if sources:
+        parsed_sources = [s.strip() for s in sources.split(",") if s.strip()]
+    elif languages:
+        parsed_sources = [
+            "oewn",
+            "wikipedia:glossary",
+            *(f"kaikki:{lang.strip().lower()}" for lang in languages.split(",") if lang.strip()),
+            "coined",
+        ]
+    store = _storage(db, schema=schema)
+    payload = _run(
+        lambda: corpora.sync_corpora(
+            store,
+            sources=parsed_sources,
+            dump_dir=dump_dir,
+            cache_dir=cache_dir,
+            glossary_limit=glossary_limit,
+            min_length=min_length,
+            max_length=max_length,
+            max_syllables=max_syllables,
+            skip_registry_filter=skip_registry_filter,
+            max_per_source=max_per_source,
+            force_download=force,
+        )
+    )
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    st = payload["stages"]
+    dump_mb = payload["dump_bytes"] / (1024 * 1024)
+    typer.echo(f"Dump dir: {payload['dump_dir']} ({dump_mb:.1f} MiB)")
+    typer.echo(
+        f"Stages: raw_in={st['raw_in']} -> registry_ok={st['after_registry_filter']} "
+        f"(dropped {st['dropped_registry']}) -> length_sound_ok={st['after_length_sound_filter']} "
+        f"(dropped {st['dropped_length_sound']}) -> stored={st['stored_rows']}"
+    )
+    for src in payload["sources"]:
+        src_mb = src["dump_bytes"] / (1024 * 1024)
+        typer.echo(
+            f"  {src['source']:<20} lang={src['language']:<5} license={src['license']:<12} "
+            f"raw={src['raw_in']:<7} reg_ok={src['after_registry_filter']:<7} "
+            f"stored={src['stored_rows']:<7} dump={src_mb:.1f} MiB"
+        )
+
+
+@app.command("corpora-status")
+def cmd_corpora_status(
+    json_output: bool = typer.Option(False, "--json", help="Print status as JSON."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+    schema: str | None = typer.Option(None, "--schema", help="Postgres schema name."),
+) -> None:
+    """Show synced lexical_corpus counts, sources, licences, and dump sizes."""
+    store = _storage(db, schema=schema)
+    payload = {
+        "summary": store.lexical_corpus_summary(),
+        "sources": store.list_corpus_sources(),
+    }
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    summary = payload["summary"]
+    typer.echo(
+        f"lexical_corpus: {summary['total_rows']} rows ({summary['distinct_words']} distinct words)"
+    )
+    for src in payload["sources"]:
+        mb = int(src.get("dump_bytes") or 0) / (1024 * 1024)
+        typer.echo(
+            f"  {src['source']:<20} lang={src['language']:<5} license={src['license']:<12} "
+            f"raw={src['raw_count']:<7} kept={src['kept_count']:<7} dump={mb:.1f} MiB"
+        )
 
 
 @app.command("serve")

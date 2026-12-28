@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from naming_engine.corpus import build_industrial_corpus_with_meanings
+from naming_engine.corpus import build_industrial_corpus_with_provenance
 from naming_engine.dictation import DictationResult, check_names, dictation_settings
 from naming_engine.gates import (
     DEFAULT_DOMAIN_ALLOWLIST,
@@ -363,10 +363,11 @@ def run_industrial_sweep(
     skipped = store.get_reviewed_names(proj["id"], verdicts=("batch_skipped", "locked"))
     already_in_project = {c["normalized_name"] for c in store.list_candidates(proj["id"])}
 
-    corpus = build_industrial_corpus_with_meanings(
+    corpus = build_industrial_corpus_with_provenance(
         words_override=words_override,
         cache_dir=cache_dir,
         include_coined=include_coined,
+        store=store,
     )
     corpus_size = len(corpus)
 
@@ -386,7 +387,9 @@ def run_industrial_sweep(
     while cursor < end_limit and len(local_survivors) < verify_batch_limit:
         chunk_end = min(end_limit, cursor + max(1, batch_size))
         for idx in range(cursor, chunk_end):
-            word, meaning_hint = corpus[idx]
+            entry = corpus[idx]
+            word = str(entry["word"])
+            meaning_hint = str(entry.get("meaning") or "")
             scanned_this_run += 1
             if word in already_in_project:
                 dropped_by_reason["already_checked"] = (
@@ -431,12 +434,23 @@ def run_industrial_sweep(
 
             q_score = float(gate.details.get("quality_score", 0.0))
             resolved_meaning = meaning_hint or wordnet_meaning_text(word)[:160]
+            fallback_src = "coined" if meaning_hint else "industrial_sweep"
+            entry_source = str(entry.get("source") or fallback_src)
+            entry_roots = entry.get("roots_json") or {}
             seed = CandidateSeed(
                 name=word,
                 generator_name=SWEEP_GENERATOR_NAME,
                 generation_meta={
-                    "source": "coined" if meaning_hint else "industrial_sweep",
-                    "method": "coined_sweep" if meaning_hint else "industrial_sweep",
+                    "source": entry_source,
+                    "method": (
+                        entry_roots.get("method")
+                        or ("coined_sweep" if entry_source == "coined" else "industrial_sweep")
+                    ),
+                    "language": str(entry.get("language") or "en"),
+                    "field": str(entry.get("field") or "general"),
+                    "license": str(entry.get("license") or ""),
+                    "sound_spelling": str(entry.get("sound_spelling") or ""),
+                    "roots": entry_roots,
                     "meaning": resolved_meaning,
                     "syllables": gate.details.get("syllables"),
                     "local_gate_checked_at": now_iso,

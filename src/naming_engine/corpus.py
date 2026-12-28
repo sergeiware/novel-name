@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from naming_engine.gates import DEFAULT_DOMAIN_ALLOWLIST
 from naming_engine.index_snapshots import load_cached_frequency
 from naming_engine.lexicon import cmu_entries, english
+
+if TYPE_CHECKING:
+    from naming_engine.storage.adapter import StorageAdapter
 
 SYSTEM_WORDLIST_PATHS: tuple[Path, ...] = (
     Path("/usr/share/dict/words"),
@@ -156,57 +160,121 @@ def build_industrial_corpus(
     ]
 
 
-def build_industrial_corpus_with_meanings(
+def _interleave_by_source(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Round-robin lexical_corpus rows by (source, language) so no single dump dominates sweeps."""
+    buckets: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        key = (str(row.get("source") or ""), str(row.get("language") or ""))
+        buckets.setdefault(key, []).append(row)
+    keys = sorted(buckets.keys())
+    out: list[dict[str, Any]] = []
+    idx = 0
+    while keys:
+        next_keys: list[tuple[str, str]] = []
+        for k in keys:
+            bucket = buckets[k]
+            if idx < len(bucket):
+                out.append(bucket[idx])
+                if idx + 1 < len(bucket):
+                    next_keys.append(k)
+        keys = next_keys
+        idx += 1
+    return out
+
+
+def build_industrial_corpus_with_provenance(
     *,
     words_override: Sequence[str] | None = None,
     cache_dir: Path | None = None,
     include_system_dict: bool = True,
     include_coined: bool = True,
     extra_roots: Sequence[tuple[str, str]] | None = None,
+    store: StorageAdapter | None = None,
+    languages: Sequence[str] | None = None,
+    fields: Sequence[str] | None = None,
     min_length: int = 3,
     max_length: int = 12,
-) -> list[tuple[str, str]]:
-    """Return deterministic (word, meaning_hint) pairs combining coined and dictionary words."""
+) -> list[dict[str, Any]]:
+    """Return deduplicated corpus records with meaning, language, field, source, and roots."""
     seen: set[str] = set()
-    ordered: list[tuple[str, str]] = []
+    ordered: list[dict[str, Any]] = []
 
-    def _add(raw: str, meaning: str = "") -> None:
+    def _add(
+        raw: str,
+        *,
+        meaning: str = "",
+        source: str = "industrial_sweep",
+        language: str = "en",
+        field: str = "general",
+        license_name: str = "",
+        sound_spelling: str = "",
+        roots_json: dict[str, Any] | None = None,
+    ) -> None:
         w = _clean_word(raw)
         if w is None or w in seen:
             return
         if not (min_length <= len(w) <= max_length):
             return
         seen.add(w)
-        ordered.append((w, meaning))
+        ordered.append(
+            {
+                "word": w,
+                "meaning": meaning,
+                "source": source,
+                "language": language,
+                "field": field,
+                "license": license_name,
+                "sound_spelling": sound_spelling,
+                "roots_json": dict(roots_json or {}),
+            }
+        )
 
     if words_override is not None:
         for raw in words_override:
             _add(raw)
         return ordered
 
+    if store is not None:
+        db_rows = store.iter_lexical_corpus(
+            languages=list(languages) if languages else None,
+            fields=list(fields) if fields else None,
+            include_coined=include_coined,
+        )
+        for row in _interleave_by_source(db_rows):
+            _add(
+                str(row.get("word") or ""),
+                meaning=str(row.get("meaning") or ""),
+                source=str(row.get("source") or "lexical_corpus"),
+                language=str(row.get("language") or "en"),
+                field=str(row.get("field") or "general"),
+                license_name=str(row.get("license") or ""),
+                sound_spelling=str(row.get("sound_spelling") or ""),
+                roots_json=row.get("roots_json") or {},
+            )
+
     for term in sorted(DEFAULT_DOMAIN_ALLOWLIST):
-        _add(term)
+        _add(term, source="domain_allowlist")
 
     if include_coined:
         roots = list(DEFAULT_COINAGE_ROOTS)
         if extra_roots:
             roots.extend(extra_roots)
         for coined, meaning in build_coined_candidates(roots):
-            _add(coined, meaning)
+            _add(coined, meaning=meaning, source="coined", license_name="derived")
 
     freq = load_cached_frequency(cache_dir)
     if freq:
         for word, _rank in sorted(freq.items(), key=lambda kv: (kv[1], kv[0])):
-            _add(word)
+            _add(word, source="frequency_list")
 
     cmu = cmu_entries()
     for word in sorted(cmu.keys()):
-        _add(word)
+        _add(word, source="cmudict")
 
     wn_en = english()
     for synset in wn_en.synsets(pos="n"):
         for lemma in synset.lemmas():
-            _add(lemma)
+            _add(lemma, source="oewn", license_name="CC-BY-4.0")
 
     if include_system_dict:
         for path in SYSTEM_WORDLIST_PATHS:
@@ -215,7 +283,32 @@ def build_industrial_corpus_with_meanings(
             for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
                 if not line or line[0].isupper():
                     continue
-                _add(line)
+                _add(line, source="system_dict")
             break
 
     return ordered
+
+
+def build_industrial_corpus_with_meanings(
+    *,
+    words_override: Sequence[str] | None = None,
+    cache_dir: Path | None = None,
+    include_system_dict: bool = True,
+    include_coined: bool = True,
+    extra_roots: Sequence[tuple[str, str]] | None = None,
+    store: StorageAdapter | None = None,
+    min_length: int = 3,
+    max_length: int = 12,
+) -> list[tuple[str, str]]:
+    """Return deterministic (word, meaning_hint) pairs combining coined and dictionary words."""
+    rows = build_industrial_corpus_with_provenance(
+        words_override=words_override,
+        cache_dir=cache_dir,
+        include_system_dict=include_system_dict,
+        include_coined=include_coined,
+        extra_roots=extra_roots,
+        store=store,
+        min_length=min_length,
+        max_length=max_length,
+    )
+    return [(r["word"], r["meaning"]) for r in rows]
