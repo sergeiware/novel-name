@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlparse
 from naming_engine.review_queue import (
     ContinuousSweepLoop,
     get_ranked_queue,
+    get_shortlist_candidates,
     list_projects_summary,
     submit_answer,
     undo_answer,
@@ -245,6 +246,21 @@ def create_review_server(
                         limit=limit,
                         include_filtered=include_filtered,
                     )
+                    self._send_json(HTTPStatus.OK, data)
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                return
+            if route == "/api/candidates":
+                project = (qs.get("project") or [""])[0].strip()
+                limit = int((qs.get("limit") or ["200"])[0])
+                if not project:
+                    projects = cache.get_projects()
+                    project = projects[0]["slug"] if projects else ""
+                if not project:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "No projects found"})
+                    return
+                try:
+                    data = get_shortlist_candidates(store, project, limit=limit)
                     self._send_json(HTTPStatus.OK, data)
                 except ValueError as exc:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})

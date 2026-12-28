@@ -192,6 +192,7 @@
       <button type="button" class="btn-sm" id="btnUndo" disabled title="Undo last verdict (Z)">↩ Undo <span class="kbd">Z</span></button>
       <div class="tabs" role="tablist">
         <button class="tab active" data-view="list" role="tab" aria-selected="true">Ranked List</button>
+        <button class="tab" data-view="candidates" role="tab" aria-selected="false">Candidates</button>
         <button class="tab" data-view="focus" role="tab" aria-selected="false">Focus</button>
         <button class="tab" data-view="history" role="tab" aria-selected="false">History</button>
       </div>
@@ -226,6 +227,7 @@ let state = {
   project: new URLSearchParams(window.location.search).get("project") || "",
   view: "list",
   data: null,
+  candidates: [],
   history: [],
   selectedReasons: new Set(),
   focusedIndex: 0,
@@ -527,6 +529,37 @@ function updateListFocusClasses(scrollIntoView = true) {
   });
 }
 
+function renderCandidates() {
+  const main = document.getElementById("mainView");
+  if (!state.candidates.length) {
+    main.innerHTML = `<div class="empty"><h3>No shortlisted or liked candidates yet</h3><p>Names you mark Yes or Maybe appear here side by side with live availability and notes.</p></div>`;
+    return;
+  }
+  main.innerHTML = `<div class="list-table">${state.candidates.map((item) => {
+    const cls = item.verdict === "liked" || item.verdict === "locked" ? "ok" : "warn";
+    const badge = item.verdict === "liked" ? "yes" : item.verdict === "shortlisted" ? "maybe" : item.verdict;
+    const fitLine = item.rationale || [item.meaning, item.origin ? `Origin: ${item.origin}` : ""].filter(Boolean).join(" · ") || `${item.length} letters · ${item.syllables} syl`;
+    return `
+    <div class="list-row" data-candidate="${esc(item.name)}">
+      <div class="list-main">
+        <div class="list-title">
+          <span class="list-name">${esc(item.name)}</span>
+          <span class="pill ${cls}">${esc(badge)}</span>
+          <button type="button" class="btn-sm" data-speak="${esc(item.name)}" title="Listen">🔊</button>
+          <span class="meta-line" style="margin:0;">${item.length}L · ${item.syllables} syl</span>
+          ${(item.reason_tags || []).map((t) => `<span class="pill">${esc(t)}</span>`).join("")}
+        </div>
+        <div class="list-fit">${esc(fitLine)}</div>
+        ${item.feedback_note ? `<div class="meta-line" style="margin:4px 0 6px;">Note: ${esc(item.feedback_note)}</div>` : ""}
+        <div class="receipts" style="margin:0;">${renderReceipts(item)}</div>
+      </div>
+    </div>`;
+  }).join("")}</div>`;
+  main.querySelectorAll("[data-speak]").forEach((b) => {
+    b.onclick = (e) => { e.stopPropagation(); speak(b.dataset.speak, false); };
+  });
+}
+
 function renderHistory() {
   const main = document.getElementById("mainView");
   if (!state.history.length) {
@@ -550,6 +583,7 @@ function renderHistory() {
 function render(scrollToFocused = false) {
   renderStats();
   if (state.view === "list") renderList(scrollToFocused);
+  else if (state.view === "candidates") renderCandidates();
   else if (state.view === "focus") renderFocus();
   else renderHistory();
 }
@@ -622,6 +656,14 @@ async function loadQueue() {
   if (state.data.has_more) {
     prefetchRemainingPages(slug, (state.data.queue || []).length, myGen);
   }
+}
+
+async function loadCandidates() {
+  if (!state.project) return;
+  const res = await fetch(api(`/api/candidates?project=${encodeURIComponent(state.project)}&limit=200`));
+  const body = await res.json();
+  state.candidates = body.candidates || [];
+  render();
 }
 
 async function loadHistory() {
@@ -862,7 +904,8 @@ document.querySelectorAll(".tab").forEach((t) => {
     t.classList.add("active");
     t.setAttribute("aria-selected", "true");
     state.view = t.dataset.view;
-    if (state.view === "history") loadHistory();
+    if (state.view === "candidates") loadCandidates();
+    else if (state.view === "history") loadHistory();
     else render(true);
   };
 });
@@ -900,7 +943,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
 
-  if (state.view === "history") return;
+  if (state.view === "history" || state.view === "candidates") return;
   const queue = state.data?.queue || [];
   if (!queue.length) return;
   clampFocus();
