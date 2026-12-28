@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import subprocess
 from datetime import UTC, datetime
+from functools import cache
 from typing import Any
 
 import httpx
@@ -14,12 +16,27 @@ from naming_engine.models import CollisionResult
 from naming_engine.verifiers import TokenBucket, request_with_backoff
 
 
+@cache
+def _gh_cli_token() -> str:
+    try:
+        proc = subprocess.run(
+            ["gh", "auth", "token"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+    except OSError:
+        return ""
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
 def _resolve_github_credential() -> str:
     for env_name in ("GITHUB_TOKEN", "GH_TOKEN"):
         val = os.environ.get(env_name, "").strip()
         if val:
             return val
-    return ""
+    return _gh_cli_token()
 
 
 def _repo_age_days(pushed_at: str | None, now: datetime) -> int | None:

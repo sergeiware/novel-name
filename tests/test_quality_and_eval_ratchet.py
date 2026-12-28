@@ -248,3 +248,34 @@ def test_run_pipeline_push_button_end_to_end(tmp_path):
     assert names == ["plasmon"]
     assert "re_evaluate" in result["stages"]
     assert "judge" in result["stages"]
+
+
+def test_nonsense_cv_coinages_and_judge_rejects_excluded(tmp_path):
+    from naming_engine.pipeline import rank_project
+    from naming_engine.quality import assess_quality
+    from naming_engine.storage.adapter import StorageAdapter
+
+    for slop in ("gumam", "nubam", "nubar", "radok", "delur", "gelum", "gelun"):
+        report = assess_quality(slop)
+        assert not report.passed, f"{slop} should fail"
+        assert "empty_cv_nonsense" in report.flags
+
+    store = StorageAdapter(f"sqlite:///{tmp_path / 'judge.db'}")
+    store.init_db()
+    proj = store.create_project("demo", "oss-creative", {"description": "test"})
+    store.upsert_candidates(
+        proj["id"],
+        [(CandidateSeed("plasmon", "manual"), None), (CandidateSeed("kestro", "manual"), None)],
+        stage_status="verified_clean",
+    )
+    kestro = store.get_candidate_by_name(proj["id"], "kestro")
+    assert kestro is not None
+    store.record_evaluation(
+        kestro["id"],
+        "test-judge",
+        30.0,
+        {"passed": False},
+        "Rejected by judge.",
+    )
+    ranked = rank_project(store, "demo", limit=10)
+    assert [c["name"] for c in ranked["candidates"]] == ["plasmon"]

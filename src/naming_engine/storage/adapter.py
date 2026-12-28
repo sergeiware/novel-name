@@ -593,6 +593,31 @@ class StorageAdapter:
             )
         return eval_id
 
+    def get_latest_evaluations(self, candidate_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Return the latest agent evaluation row for each requested candidate."""
+        ids = list(candidate_ids)
+        if not ids:
+            return {}
+        stmt = (
+            select(
+                agent_evaluations.c.candidate_id,
+                agent_evaluations.c.model_id,
+                agent_evaluations.c.composite_score,
+                agent_evaluations.c.rubric_scores,
+                agent_evaluations.c.rationale,
+                agent_evaluations.c.evaluated_at,
+            )
+            .where(agent_evaluations.c.candidate_id.in_(ids))
+            .order_by(agent_evaluations.c.evaluated_at.desc())
+        )
+        latest: dict[str, dict[str, Any]] = {}
+        with self.engine.connect() as conn:
+            for row in conn.execute(stmt).mappings().all():
+                cid = str(row["candidate_id"])
+                if cid not in latest:
+                    latest[cid] = dict(row)
+        return latest
+
     def get_candidate_rationales(self, candidate_ids: list[str]) -> dict[str, str]:
         """Return the latest nonblank evaluation rationale for each requested candidate."""
         if not candidate_ids:

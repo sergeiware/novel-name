@@ -159,6 +159,7 @@ def rank_project(
     *,
     limit: int = 50,
     include_disqualified: bool = False,
+    require_dictation: bool = False,
 ) -> dict[str, Any]:
     """Score and rank project candidates with transparent 0-100 composite breakdown."""
     proj, profile = open_project(store, slug)
@@ -177,6 +178,7 @@ def rank_project(
     cands = store.list_candidates(proj["id"])
     collisions = store.get_collisions_by_names([c["normalized_name"] for c in cands])
     dictated = store.get_dictation_by_candidates({c["id"] for c in cands})
+    evaluations = store.get_latest_evaluations([c["id"] for c in cands])
 
     ranked: list[dict[str, Any]] = []
     excluded_count = 0
@@ -187,11 +189,25 @@ def rank_project(
         ):
             excluded_count += 1
             continue
+        dict_info = dictated.get(cand["id"], dict(NOT_TESTED))
+        if (
+            not include_disqualified
+            and require_dictation
+            and dict_info.get("status") == "not_tested"
+        ):
+            excluded_count += 1
+            continue
+        eval_row = evaluations.get(cand["id"])
+        if not include_disqualified and eval_row is not None:
+            rubric = eval_row.get("rubric_scores") or {}
+            if rubric.get("passed") is False:
+                excluded_count += 1
+                continue
         breakdown = score_candidate_composite(
             norm,
             collisions=collisions.get(norm),
             required_surfaces=profile.required_surfaces,
-            dictation_info=dictated.get(cand["id"], dict(NOT_TESTED)),
+            dictation_info=dict_info,
             reviews=reviews,
             taste_rules=rules,
             suite_anchors=anchors,
@@ -209,6 +225,8 @@ def rank_project(
             {
                 "stage_status": cand["stage_status"],
                 "collisions": collisions.get(norm, {}),
+                "judge_score": eval_row["composite_score"] if eval_row else None,
+                "rationale": eval_row["rationale"] if eval_row else "",
                 **breakdown.as_dict(),
             }
         )
@@ -377,7 +395,7 @@ def run_pipeline(
             model_id=judge_model,
             persist=True,
         )
-    ranked = rank_project(store, slug, limit=top)
+    ranked = rank_project(store, slug, limit=top, require_dictation=run_dictation)
     return {
         "project": slug,
         "profile": ranked["profile"],

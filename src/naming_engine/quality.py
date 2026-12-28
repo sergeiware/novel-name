@@ -116,6 +116,7 @@ CODA = frozenset(
 )
 SUFFIXES = ("ify", "ly", "hq", "io")
 PHARMA_LATIN_SUFFIXES = ("ala", "in", "or", "al", "is", "on", "ix", "ex")
+NONSENSE_COINAGE_SUFFIXES = ("am", "um", "un", "ur", "ar", "ok")
 SHORT_COMPOUND_PREFIXES = (
     "way",
     "out",
@@ -307,6 +308,8 @@ def _is_empty_cv_nonsense(word: str, lexicon: set[str] | frozenset[str]) -> bool
     if word in lexicon or word in cmu_entries():
         return False
     if PURE_CV3_RE.match(word) and sum(ch in "bdg" for ch in word) >= 2:
+        return True
+    if len(word) >= 5 and any(word.endswith(suf) for suf in NONSENSE_COINAGE_SUFFIXES):
         return True
     return len(word) >= 5 and word[-1] == word[-3] and word[-1] in "bdgkp" and word[-2] in "aeiou"
 
