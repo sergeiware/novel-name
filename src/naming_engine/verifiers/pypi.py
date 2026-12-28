@@ -30,28 +30,35 @@ class PypiVerifier:
         base_delay = float(config.get("retry_base_delay", 0.5))
 
         async def check_one(name: str) -> CollisionResult:
-            url = f"https://pypi.org/pypi/{name}/json"
+            # PEP 503 Simple API: /pypi/{name}/json returns 404 for registered projects
+            # that have zero uploaded files, whereas /simple/{name}/ returns 200.
+            url = f"https://pypi.org/simple/{name}/"
+            headers = {"Accept": "application/vnd.pypi.simple.v1+json"}
             async with sem:
                 try:
                     resp = await request_with_backoff(
-                        client, "GET", url, limiter=limiter, base_delay=base_delay
+                        client,
+                        "GET",
+                        url,
+                        headers=headers,
+                        limiter=limiter,
+                        base_delay=base_delay,
                     )
                 except Exception as exc:
                     return CollisionResult(name, self.surface, "error", {"error": str(exc)})
             if resp.status_code == 404:
                 return CollisionResult(name, self.surface, "available", {"http_status": 404})
             if resp.status_code == 200:
-                info = (resp.json() or {}).get("info") or {}
-                return CollisionResult(
-                    name,
-                    self.surface,
-                    "taken",
-                    {
-                        "http_status": 200,
-                        "version": info.get("version", ""),
-                        "summary": str(info.get("summary") or "")[:120],
-                    },
-                )
+                evidence: dict[str, Any] = {"http_status": 200, "endpoint": "simple"}
+                try:
+                    payload = resp.json() or {}
+                    files = payload.get("files") or []
+                    evidence["file_count"] = len(files)
+                    if not files:
+                        evidence["empty_project"] = True
+                except Exception:
+                    pass
+                return CollisionResult(name, self.surface, "taken", evidence)
             return CollisionResult(name, self.surface, "error", {"http_status": resp.status_code})
 
         return list(await asyncio.gather(*(check_one(n) for n in names)))
