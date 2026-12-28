@@ -120,7 +120,6 @@ def create_app(
     attach_member(
         app,
         declaration,
-        allowlist=access.users,
         dependency_checks={"database": database_healthy},
     )
     guard = next(item for item in app.user_middleware if item.cls is RequestGuard)

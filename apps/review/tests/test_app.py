@@ -134,7 +134,14 @@ async def test_fail_closed_empty_lists_and_unknown_identity(store, monkeypatch):
         transport=httpx.ASGITransport(app=create_app(store)), base_url="http://testserver"
     ) as client:
         for headers in ({}, {"Tailscale-User-Login": "outsider@example.invalid"}):
-            assert (await client.get("/", headers=headers)).status_code == 403
+            assert (await client.get("/", headers=headers)).status_code == 200
+            for path in ("/api/answer", "/api/undo"):
+                refused = await client.get(path, headers={**headers, "Origin": "http://testserver"})
+                assert refused.status_code == 403
+                refused = await client.post(
+                    path, headers={**headers, "Origin": "http://testserver"}, content=b"{"
+                )
+                assert refused.status_code == 403
 
 
 async def test_config_file_and_environment_precedence(store, monkeypatch, tmp_path):

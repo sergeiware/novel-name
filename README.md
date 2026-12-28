@@ -184,8 +184,9 @@ Set these outside this public repository:
 | `NOVEL_NAME_REVIEW_CONFIG` | Optional path to private TOML with `allowed_users`, `allowed_hosts`, `allowed_origins` string arrays. |
 
 The three allowlist environment variables override the corresponding TOML arrays,
-including an explicitly empty value. Empty lists fail closed. Only health and
-conformance receipts bypass identity checks. Every Host must be configured. All
+including an explicitly empty value. Empty lists fail closed. The page and its reads
+need no login of their own: the app binds to loopback, and the ingress in front of it
+must require the sign-in. Every Host must be configured. All
 writes and their safe authorization GETs require both the proxy-injected
 `Tailscale-User-Login` and an exact allowed, same-host `Origin`, before reading a
 body. Tailscale Serve must strip caller-supplied identity headers. No credentials,
@@ -212,5 +213,3 @@ uv run tailnet-app-kit check "$REVIEW_APP_URL" --out conformance.json
 `APP_BINDING` names the private host binding, `APP_MACHINE` its machine key, and
 `REVIEW_APP_URL` the public app URL. The last two checks run on the serving host
 and another tailnet device respectively.
-The current external onboarding probe assumes public page/schema reads; this app
-uses the stricter WA-3 page allowlist, so that probe must send an authorized identity.

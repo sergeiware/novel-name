@@ -1,58 +1,27 @@
-# Review app onboarding
+# Name review onboarding
 
-Use the disposable store, never the production answers, for verdict and undo QA.
-Run `uv run --project apps/review novel-name-review serve --demo` after building.
-Configure an allowed tailnet login, exact external Host (including a port if used),
-and exact Origin in the environment as described in README. The demo creates its
-own temporary SQLite database, seeds `demo` and `empty`, disables background
-search, and removes the database when the command exits. It never opens the
-configured production database. `nn serve --demo --port 8525` is equivalent when
-run from the app's environment.
+Use the deployed page at phone and desktop widths, in dark and light mode. Capture each
+state and have an independent reviewer judge the screenshots before release. The names and
+answers on the page are real: never save, change or undo an answer. The test blocks every
+write by itself and says so on the page.
 
-Photograph each state at 390 and 1280 pixels in dark and light mode. An independent
-reviewer must inspect the screenshots for readability, clipping, touch targets,
-focus, errors, and understandable wording before release. Commit those images.
-Browser use and screenshot review have not been completed in the build sandbox.
+- live-metrics: true
+- The counts, the ranking and the age change by themselves, so the test does not compare
+  the text before and after a control.
+- Open the ranked list. Check the project picker, the counts, the age, the live status and
+  that every name has its meaning, its check results, a note field and No, Maybe and Yes.
+- Select a name by its button and by keyboard. The selected row is marked, the page keeps
+  its place, and typing in a note field triggers no shortcut.
+- Listen says which name it speaks, or that this device cannot speak.
+- Open Candidates, Focus and History. In Focus select and deselect reason tags and type a
+  note without sending it. Empty views say that they are empty.
+- Show filtered names and hide them again. Only this control shows names that did not pass.
+- A refused save says so and puts the name back. It is never described as saved.
+- Interrupt the connection: the last data stays, the status says Offline, and current data
+  returns without a reload.
+- `/healthz` answers without a login. Both write routes refuse a missing login and a
+  foreign Origin before they read the body.
 
-1. Open `/novel-name/` without a cookie through the identity proxy. Capture initial
-   connecting/loading, the ranked list, age and live status. Open `/novel-name/review`
-   as a deep link. Missing or unallowed identity must give 403 without a sign-in form.
-2. Choose `empty`, capture the waiting-for-new-names message, then choose `demo`.
-   Confirm one continuous list with no batch or ranking-refresh controls. Deliver a
-   new name and rescore an existing name: existing rows keep their positions, the
-   new name joins the bottom, age resets, the page keeps scroll and note drafts.
-3. Click each row to select it. Try arrow keys/J/K, Y/L/1, M/2, N/3, F or /, Space/P,
-   Escape, Enter and Z/U/Ctrl-Z. Text fields must accept normal typing. Capture
-   selected rows and note focus. Click Listen and Slow in Focus; if device speech
-   is unavailable, capture the message. Follow each availability receipt link.
-4. Use No, Maybe and Yes in Ranked List and Focus. In Focus select and deselect
-   reason tags, enter a note, and submit. Verify the row disappears immediately,
-   saving state resolves, History preserves verdict/tags/note, and Candidates
-   includes Yes and Maybe. Use Undo by button and keyboard, including while the
-   save is pending. Verify the original row position and note are restored.
-   Capture each verdict, undo, empty Candidates and populated Candidates/History.
-5. Toggle Show filtered names and Hide filtered names. Only the explicit opt-in
-   shows names that did not pass the review gate. Switch every tab and project.
-6. With a controlled test proxy, refuse a save and an undo and interrupt the
-   connection during each. Capture error toasts and check persisted history against
-   the screen. No failed write may be described as saved. Retry and recover.
-7. Close the SSE stream: capture polling, verify reads every 15 seconds, then
-   restore it. Fail upstream reads: last data stays, Stale appears, retries back
-   off from 1 second to a 300 second cap. Recover and confirm fresh data.
-8. Hide/show the page, restore it from back-forward cache and go offline/online.
-   Each return refetches once even when return events coincide. A fresh offline
-   visit has no saved page. There must be no service worker registration.
-9. In installed mode pull down at the top and verify one refetch without a reload;
-   in a browser tab the app adds no gesture. Real iPhone behavior is unconfirmed
-   until tested on a real iPhone. Capture both modes.
-10. Check `/healthz` without identity: app, revision and status appear within two
-    seconds. On an isolated test database outage it returns 503, degraded, database.
-    Inspect HTML, asset, API, forbidden, 404 and forced 500 response headers.
-    Probe both mutation routes with missing login, wrong login, missing Origin,
-    foreign Origin and malformed bodies: 401/403 must precede body parsing.
-
-The app applies WA-3's stricter page allowlist. The current onboarding security
-probe expects an unauthenticated page and OpenAPI GET; it must supply an allowed
-identity for those reads before this app can pass that probe. Safe authorization
-GETs on both mutation routes also require the same configured Origin as POSTs.
-The server never strips `/novel-name`: ingress must strip that prefix.
+Practise real answers only on the throw-away copy: `uv run novel-name-review serve --demo`.
+Saving, undo, notes and the order of the list are covered there by the app's own tests.
+Real iPhone behaviour is unconfirmed until tested on a real iPhone.
