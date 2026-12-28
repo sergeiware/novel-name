@@ -188,6 +188,7 @@ def test_review_web_server_api_and_prefix_routing(tmp_path: Path) -> None:
             assert "novel-name" in html
             assert 'class="tab active" data-view="list"' in html
             assert "btnUndo" in html
+            assert "btnRefreshRanking" in html
             assert 'rel="icon" type="image/svg+xml"' in html
         with urlopen(f"{base}/favicon.svg") as resp:
             assert "image/svg+xml" in resp.headers.get("Content-Type", "")
