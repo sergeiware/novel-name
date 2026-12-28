@@ -7,10 +7,20 @@ import { stableQueue } from "./queue.js";
 const BASE = new URL(import.meta.env.BASE_URL, location.origin).href;
 const api = (path) => new URL(path.replace(/^\//, ""), BASE).href;
 
+const VIEWS = ["list", "candidates", "focus", "history"];
+const opened = new URLSearchParams(window.location.search);
+
+function rememberInAddress(key, value) {
+  const url = new URL(location.href);
+  if (value) url.searchParams.set(key, value);
+  else url.searchParams.delete(key);
+  window.history.replaceState({}, "", url);
+}
+
 let state = {
   projects: [],
-  project: new URLSearchParams(window.location.search).get("project") || "",
-  view: "list",
+  project: opened.get("project") || "",
+  view: VIEWS.includes(opened.get("view")) ? opened.get("view") : "list",
   data: null,
   candidates: [],
   history: [],
@@ -21,7 +31,7 @@ let state = {
   inFlight: 0,
   syncGeneration: 0,
   snapshot: null,
-  includeFiltered: false,
+  includeFiltered: opened.get("filtered") === "1",
   pendingAnsweredNames: new Set(),
 };
 
@@ -611,27 +621,33 @@ function undoLast() {
 document.getElementById("btnUndo").onclick = () => undoLast();
 document.getElementById("projectSelect").onchange = (event) => {
   state.project = event.target.value;
-  const url = new URL(location.href);
-  url.searchParams.set("project", state.project);
-  window.history.replaceState({}, "", url);
+  rememberInAddress("project", state.project);
   loadQueue();
 };
-document.getElementById("btnFiltered").onclick = (event) => {
+function drawFiltered() {
+  const button = document.getElementById("btnFiltered");
+  button.setAttribute("aria-pressed", String(state.includeFiltered));
+  button.textContent = state.includeFiltered ? "Hide filtered names" : "Show filtered names";
+}
+document.getElementById("btnFiltered").onclick = () => {
   state.includeFiltered = !state.includeFiltered;
-  event.target.setAttribute("aria-pressed", String(state.includeFiltered));
-  event.target.textContent = state.includeFiltered ? "Hide filtered names" : "Show filtered names";
+  drawFiltered();
+  rememberInAddress("filtered", state.includeFiltered ? "1" : "");
   loadQueue();
 };
 
+function drawTabs() {
+  document.querySelectorAll(".tab").forEach((tab) => {
+    const selected = tab.dataset.view === state.view;
+    tab.classList.toggle("active", selected);
+    tab.setAttribute("aria-selected", String(selected));
+  });
+}
 document.querySelectorAll(".tab").forEach((t) => {
   t.onclick = () => {
-    document.querySelectorAll(".tab").forEach((x) => {
-      x.classList.remove("active");
-      x.setAttribute("aria-selected", "false");
-    });
-    t.classList.add("active");
-    t.setAttribute("aria-selected", "true");
     state.view = t.dataset.view;
+    drawTabs();
+    rememberInAddress("view", state.view === "list" ? "" : state.view);
     if (state.view === "candidates") loadCandidates();
     else if (state.view === "history") loadHistory();
     else render(true);
@@ -721,6 +737,7 @@ const live = createLiveClient({
       selectProject();
       if (state.inFlight === 0) applySnapshot();
     }
+    if (view.data || view.stale) document.getElementById("mainView").setAttribute("aria-busy", "false");
     drawAge(view);
   },
 });
@@ -733,4 +750,6 @@ function drawAge(view = live.state()) {
 }
 attachPullToRefresh({ refresh: () => live.refresh() });
 setInterval(() => drawAge(), 1000);
+drawTabs();
+drawFiltered();
 live.start();
