@@ -83,7 +83,7 @@ def test_names_when_dictated_then_only_those_written_back_are_ready(db: str, eng
         "novel-name": "passed",
         "run": "failed",
     }
-    assert (checked["enno"]["heard"], checked["enno"]["total"]) == (0, 12)
+    assert (checked["enno"]["heard"], checked["enno"]["total"]) == (0, 8)
     assert checked["steelworker"]["share"] == 1.0
     assert "then no" in checked["enno"]["misheard"][0]["heard"]
     assert "Open the ran repo and run the tests." in {
@@ -104,7 +104,7 @@ def test_review_doc_when_exported_then_holds_back_names_without_a_pass(
     runner.invoke(app, ["dictation", "-p", "demo", "--db", db])
 
     after = runner.invoke(app, export).output
-    assert "`steelworker`" in after and "passed 12/12" in after
+    assert "`steelworker`" in after and "passed 8/8" in after
     assert "`enno`" not in after and "2 more survivors" in after
 
 
@@ -114,7 +114,7 @@ def test_exported_review_doc_when_filled_in_then_the_verdict_imports(
     runner.invoke(app, ["dictation", "-p", "demo", "--name", "steelworker", "--db", db])
     doc = tmp_path / "review.md"
     runner.invoke(app, ["export", "-p", "demo", "--format", "review-md", "-o", doc, "--db", db])
-    doc.write_text(doc.read_text().replace("passed 12/12 |  |  |", "passed 12/12 | liked | yes |"))
+    doc.write_text(doc.read_text().replace("passed 8/8 |  |  |", "passed 8/8 | liked | yes |"))
 
     result = runner.invoke(app, ["import-review", "-p", "demo", "-f", str(doc), "--db", db])
 

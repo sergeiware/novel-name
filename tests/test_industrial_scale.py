@@ -72,11 +72,15 @@ def test_lexicon_miner_yields_crisp_multidomain_homophone_free_nouns(
     cache_file.write_text("anvil\nbeacon\n", encoding="utf-8")
 
     profile = load_profile("oss-creative")
-    seeds = list(LexiconMiner().generate({"seeds": ["chassis"]}, profile, budget=40))
-    assert len(seeds) == 40
+    seeds = list(LexiconMiner().generate({"seeds": ["chassis"]}, profile, budget=60))
+    assert len(seeds) == 60
     names = {s.normalized_name for s in seeds}
     assert "anvil" not in names
     assert "beacon" not in names
+    assert "feldene" not in names
+    assert "mange" not in names
+    assert "hickey" not in names
+    assert not any(n.endswith(("ing", "ness", "hood", "ous")) for n in names)
     assert all(4 <= len(n) <= 8 for n in names)
     domains = {s.generation_meta.get("domain") for s in seeds}
     assert len(domains) >= 5
