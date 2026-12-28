@@ -530,6 +530,65 @@ class StorageAdapter:
                 )
         return {**row, "name": cand["name"], "normalized_name": cand["normalized_name"]}
 
+    def delete_review(
+        self,
+        project_id: str,
+        *,
+        review_id: str | None = None,
+        name: str | None = None,
+        restore_stage_status: str = "verified_clean",
+    ) -> dict[str, Any] | None:
+        """Delete a human review and restore candidate stage_status when no reviews remain."""
+        stmt = (
+            select(
+                human_reviews.c.id,
+                human_reviews.c.candidate_id,
+                human_reviews.c.verdict,
+                candidates.c.name,
+                candidates.c.normalized_name,
+                candidates.c.stage_status,
+            )
+            .join(candidates, human_reviews.c.candidate_id == candidates.c.id)
+            .where(candidates.c.project_id == project_id)
+        )
+        if review_id:
+            stmt = stmt.where(human_reviews.c.id == review_id)
+        elif name:
+            stmt = stmt.where(candidates.c.normalized_name == name.strip().lower())
+        stmt = stmt.order_by(human_reviews.c.reviewed_at.desc()).limit(1)
+
+        with self.engine.begin() as conn:
+            target = conn.execute(stmt).mappings().first()
+            if target is None:
+                return None
+            conn.execute(delete(human_reviews).where(human_reviews.c.id == target["id"]))
+            remaining = conn.execute(
+                select(func.count())
+                .select_from(human_reviews)
+                .where(human_reviews.c.candidate_id == target["candidate_id"])
+            ).scalar_one()
+            restored_status = str(target["stage_status"])
+            if remaining == 0 and restored_status.startswith("reviewed:"):
+                safe_restore = (
+                    restore_stage_status
+                    if restore_stage_status in ("verified_clean", "verified_soft")
+                    else "verified_clean"
+                )
+                conn.execute(
+                    update(candidates)
+                    .where(candidates.c.id == target["candidate_id"])
+                    .values(stage_status=safe_restore)
+                )
+                restored_status = safe_restore
+        return {
+            "id": str(target["id"]),
+            "candidate_id": str(target["candidate_id"]),
+            "name": str(target["name"]),
+            "normalized_name": str(target["normalized_name"]),
+            "verdict": str(target["verdict"]),
+            "restored_stage_status": restored_status,
+        }
+
     def get_reviewed_names(
         self,
         project_id: str,

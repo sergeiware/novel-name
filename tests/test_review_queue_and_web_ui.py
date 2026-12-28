@@ -186,7 +186,13 @@ def test_review_web_server_api_and_prefix_routing(tmp_path: Path) -> None:
         with urlopen(f"{base}/") as resp:
             html = resp.read().decode()
             assert "novel-name" in html
-            assert "Focus" in html
+            assert 'class="tab active" data-view="list"' in html
+            assert "btnUndo" in html
+            assert 'rel="icon" type="image/svg+xml"' in html
+        with urlopen(f"{base}/favicon.svg") as resp:
+            assert "image/svg+xml" in resp.headers.get("Content-Type", "")
+            svg = resp.read().decode()
+            assert "<svg" in svg
         with urlopen(f"{base}/api/queue?project=demo-proj&limit=10") as resp:
             q = json.loads(resp.read().decode())
             assert q["stats"]["waiting_count"] == 6
@@ -198,7 +204,7 @@ def test_review_web_server_api_and_prefix_routing(tmp_path: Path) -> None:
                 {
                     "project": "demo-proj",
                     "name": top_name,
-                    "action": "like",
+                    "action": "no",
                     "reason_tags": [],
                     "feedback_note": "crisp",
                 }
@@ -211,6 +217,27 @@ def test_review_web_server_api_and_prefix_routing(tmp_path: Path) -> None:
             assert ans["recorded"]["name"] == top_name
             assert ans["stats"]["waiting_count"] == 5
             assert all(item["name"] != top_name for item in ans["queue"])
+            review_id = ans["recorded"]["id"]
+
+        undo_req = Request(
+            f"{base}/api/undo",
+            data=json.dumps(
+                {
+                    "project": "demo-proj",
+                    "review_id": review_id,
+                    "name": top_name,
+                    "restore_stage_status": "verified_clean",
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(undo_req) as resp:
+            undone = json.loads(resp.read().decode())
+            assert undone["undone"]["name"] == top_name
+            assert undone["undone"]["restored_stage_status"] == "verified_clean"
+            assert undone["stats"]["waiting_count"] == 6
+            assert any(item["name"] == top_name for item in undone["queue"])
     finally:
         server.shutdown()
         server.server_close()
