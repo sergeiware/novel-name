@@ -18,6 +18,7 @@ from naming_engine.gates import (
     DEFAULT_MAX_FREQUENCY_RANK,
     DEFAULT_MAX_LENGTH,
     DEFAULT_MIN_LENGTH,
+    check_coined_edit_gate,
     check_dictation_gate,
     evaluate_local_gates,
     load_owned_names,
@@ -35,6 +36,7 @@ from naming_engine.meaning_fit import (
     build_brief_text,
     codex_batch_judge_callable,
     judge_meaning_batches,
+    judge_meaning_comparative,
     score_meaning_embeddings,
     wordnet_meaning_text,
 )
@@ -136,6 +138,7 @@ def build_verified_survivors(
     limit: int = 50,
     require_dictation: bool = True,
     require_meaning_fit: bool = False,
+    include_held: bool = False,
     surfaces_override: Sequence[str] | None = None,
     min_length: int = DEFAULT_MIN_LENGTH,
     max_length: int = DEFAULT_MAX_LENGTH,
@@ -174,11 +177,16 @@ def build_verified_survivors(
     rejected_count = 0
     now_iso = datetime.now(UTC).isoformat()
 
+    allowed_statuses = (
+        ("verified_clean", "verified_soft", "held_for_review")
+        if include_held
+        else ("verified_clean", "verified_soft")
+    )
     for cand in cands:
         if cand.get("generator_name") == "manual":
             rejected_count += 1
             continue
-        if cand["stage_status"] not in ("verified_clean", "verified_soft"):
+        if cand["stage_status"] not in allowed_statuses:
             rejected_count += 1
             continue
         norm = cand["normalized_name"]
@@ -312,7 +320,8 @@ def run_industrial_sweep(
     target_survivors: int = 20,
     max_words_per_run: int | None = None,
     reset_cursor: bool = False,
-    include_coined: bool = True,
+    include_coined: bool = False,
+    hold_for_review: bool = False,
     surfaces: list[str] | None = None,
     run_dictation: bool = True,
     min_embedding_score: float = 25.0,
@@ -378,6 +387,8 @@ def run_industrial_sweep(
     dropped_by_reason: dict[str, int] = {}
     scanned_this_run = 0
     local_survivors: list[tuple[CandidateSeed, float]] = []
+    admitted_names: list[str] = []
+    seen_roots: set[str] = set()
     rankings: dict[str, Ranking] = {}
     now_iso = datetime.now(UTC).isoformat()
 
@@ -390,6 +401,14 @@ def run_industrial_sweep(
             entry = corpus[idx]
             word = str(entry["word"])
             meaning_hint = str(entry.get("meaning") or "")
+            entry_source = str(
+                entry.get("source") or ("coined" if meaning_hint else "industrial_sweep")
+            )
+            entry_roots = entry.get("roots_json") or {}
+            is_coined = entry_source == "coined"
+            root_list = [
+                str(r).strip().lower() for r in (entry_roots.get("roots") or []) if str(r).strip()
+            ]
             scanned_this_run += 1
             if word in already_in_project:
                 dropped_by_reason["already_checked"] = (
@@ -406,6 +425,25 @@ def run_industrial_sweep(
                     dropped_by_reason.get("previously_skipped", 0) + 1
                 )
                 continue
+
+            if is_coined:
+                if root_list and any(r in seen_roots for r in root_list):
+                    dropped_by_reason["coined_duplicate_root"] = (
+                        dropped_by_reason.get("coined_duplicate_root", 0) + 1
+                    )
+                    continue
+                coined_reasons = check_coined_edit_gate(
+                    word,
+                    is_coined=True,
+                    roots=root_list,
+                    existing_candidates=admitted_names,
+                    frequency_ranks=freq_ranks,
+                )
+                if coined_reasons:
+                    dropped_by_reason[coined_reasons[0]] = (
+                        dropped_by_reason.get(coined_reasons[0], 0) + 1
+                    )
+                    continue
 
             local_taken = snapshots.taken_surfaces(word)
             blocking_local = [s for s in local_taken if s != "homebrew"]
@@ -434,9 +472,6 @@ def run_industrial_sweep(
 
             q_score = float(gate.details.get("quality_score", 0.0))
             resolved_meaning = meaning_hint or wordnet_meaning_text(word)[:160]
-            fallback_src = "coined" if meaning_hint else "industrial_sweep"
-            entry_source = str(entry.get("source") or fallback_src)
-            entry_roots = entry.get("roots_json") or {}
             seed = CandidateSeed(
                 name=word,
                 generator_name=SWEEP_GENERATOR_NAME,
@@ -459,6 +494,9 @@ def run_industrial_sweep(
                 },
             )
             local_survivors.append((seed, q_score))
+            admitted_names.append(word)
+            if is_coined:
+                seen_roots.update(root_list)
             rankings[word] = Ranking(score=round(q_score, 4), relevance=None, length_fit=1.0)
             already_in_project.add(word)
             if len(local_survivors) >= verify_batch_limit:
@@ -525,7 +563,7 @@ def run_industrial_sweep(
     meaning_survivor_names: list[str] = [seed.normalized_name for seed, _ in local_survivors]
 
     effective_judge = judge_callable
-    if effective_judge is None and meaning_judge == "codex":
+    if effective_judge is None and meaning_judge in ("codex", "codex-compare"):
         effective_judge = codex_batch_judge_callable()
 
     if local_survivors and (brief_text or effective_judge is not None):
@@ -551,13 +589,29 @@ def run_industrial_sweep(
                     store.update_candidate_status(cand["id"], "disqualified")
 
         if effective_judge is not None and embedding_survivors:
-            judged_results = judge_meaning_batches(
-                embedding_survivors,
-                brief_text=brief_text or slug,
-                positive_exemplars=positive_exemplars,
-                min_judge_score=min_judge_score,
-                judge_callable=effective_judge,
-            )
+            if meaning_judge == "codex-compare":
+                direct_rejects = [
+                    r["normalized_name"]
+                    for r in store.list_reviews(proj["id"])
+                    if r.get("verdict") == "rejected"
+                    and str(r.get("entered_by") or "user").lower() == "user"
+                ][:12]
+                judged_results = judge_meaning_comparative(
+                    embedding_survivors,
+                    brief_text=brief_text or slug,
+                    liked_anchors=positive_exemplars,
+                    rejected_anchors=direct_rejects,
+                    min_judge_score=min_judge_score,
+                    judge_callable=effective_judge,
+                )
+            else:
+                judged_results = judge_meaning_batches(
+                    embedding_survivors,
+                    brief_text=brief_text or slug,
+                    positive_exemplars=positive_exemplars,
+                    min_judge_score=min_judge_score,
+                    judge_callable=effective_judge,
+                )
             meaning_survivor_names = []
             for item in judged_results:
                 cand = store.get_candidate_by_name(proj["id"], item.name)
@@ -603,7 +657,12 @@ def run_industrial_sweep(
             if cand is None:
                 continue
             status = classify_candidate_outcome(ver_results.get(name, {}))
-            store.update_candidate_status(cand["id"], status)
+            persisted_status = (
+                "held_for_review"
+                if (hold_for_review and status in ("verified_clean", "verified_soft"))
+                else status
+            )
+            store.update_candidate_status(cand["id"], persisted_status)
             verified_counts[status] = verified_counts.get(status, 0) + 1
             if status in ("verified_clean", "verified_soft"):
                 network_survivor_names.append(name)
@@ -637,6 +696,7 @@ def run_industrial_sweep(
         limit=target_survivors,
         require_dictation=run_dictation,
         require_meaning_fit=effective_judge is not None,
+        include_held=hold_for_review,
         surfaces_override=surfaces,
         min_length=min_length,
         max_length=max_length,
@@ -843,3 +903,27 @@ def judge_existing_candidates(
         "elapsed_seconds": round(time.monotonic() - t_start, 3),
         "passed": passed_items,
     }
+
+
+def promote_held_candidates(
+    store: StorageAdapter,
+    slug: str,
+    *,
+    names: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Promote vetted held_for_review candidates to verified_clean / verified_soft."""
+    proj, _profile = open_project(store, slug)
+    held = store.list_candidates(proj["id"], stage_statuses=["held_for_review"])
+    allow = {n.strip().lower() for n in names} if names is not None else None
+    colls = store.get_collisions_by_names([c["normalized_name"] for c in held])
+    promoted: list[str] = []
+    for cand in held:
+        norm = cand["normalized_name"]
+        if allow is not None and norm not in allow:
+            continue
+        c_colls = colls.get(norm) or {}
+        statuses = [str(v.get("status") or "") for v in c_colls.values()]
+        target = "verified_soft" if "soft_collision" in statuses else "verified_clean"
+        store.update_candidate_status(cand["id"], target)
+        promoted.append(norm)
+    return {"project": slug, "promoted_count": len(promoted), "promoted": promoted}

@@ -1036,7 +1036,19 @@ def cmd_sweep(
         False, "--no-dictation", help="Skip Piper/Whisper dictation verification."
     ),
     meaning_judge: str = typer.Option(
-        "none", "--meaning-judge", help="Batched model judge backend: none or codex."
+        "none",
+        "--meaning-judge",
+        help="Batched model judge backend: none, codex, or codex-compare.",
+    ),
+    include_coined: bool = typer.Option(
+        False,
+        "--include-coined/--no-include-coined",
+        help="Include two-root coined blends alongside real lexicon words.",
+    ),
+    hold_for_review: bool = typer.Option(
+        False,
+        "--hold/--no-hold",
+        help="Stage survivors as held_for_review until top-30 review passes.",
     ),
     min_embedding_score: float = typer.Option(
         25.0, "--min-embedding-score", help="Minimum local meaning-fit embedding score (0-100)."
@@ -1076,6 +1088,8 @@ def cmd_sweep(
             target_survivors=target_survivors,
             max_words_per_run=max_words,
             reset_cursor=reset_cursor,
+            include_coined=include_coined,
+            hold_for_review=hold_for_review,
             surfaces=surf_list,
             run_dictation=not no_dictation,
             min_embedding_score=min_embedding_score,
@@ -1138,6 +1152,27 @@ def cmd_judge_meaning(
         f"after_local={payload['after_local_gates']}, after_emb={payload['after_embedding']}, "
         f"passed={payload['passed_count']} ({payload['elapsed_seconds']}s)."
     )
+
+
+@app.command("promote-held")
+def cmd_promote_held(
+    project: str = typer.Option(..., "--project", "-p", help="Project slug."),
+    names: str | None = typer.Option(
+        None, "--names", help="Optional comma-separated subset of held names to promote."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print structured JSON."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+    schema: str | None = typer.Option(None, "--schema", help="Postgres schema name."),
+) -> None:
+    """Promote vetted held_for_review candidates into the live review queue."""
+    name_list = [n.strip() for n in names.split(",") if n.strip()] if names else None
+    payload = _run(
+        lambda: sweep.promote_held_candidates(_storage(db, schema=schema), project, names=name_list)
+    )
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    typer.echo(f"Promoted {payload['promoted_count']} held candidate(s) for {project}.")
 
 
 @app.command("verified-survivors")

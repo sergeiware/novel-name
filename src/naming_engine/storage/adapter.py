@@ -496,6 +496,7 @@ class StorageAdapter:
         reason_tags: list[str] | None = None,
         feedback_note: str = "",
         batch_id: str | None = None,
+        entered_by: str = "user",
     ) -> dict[str, Any]:
         if verdict not in REVIEW_VERDICTS:
             raise ValueError(f"Invalid verdict {verdict!r}; expected one of {REVIEW_VERDICTS}")
@@ -510,11 +511,15 @@ class StorageAdapter:
             assert cand is not None
         review_id = str(uuid.uuid4())
         now = _utc_now()
+        tags = list(reason_tags or [])
+        clean_actor = (entered_by or "user").strip().lower()
+        if clean_actor != "user" and not any(str(t).startswith("source:") for t in tags):
+            tags.append(f"source:{clean_actor}")
         row = {
             "id": review_id,
             "candidate_id": cand["id"],
             "verdict": verdict,
-            "reason_tags": list(reason_tags or []),
+            "reason_tags": tags,
             "feedback_note": feedback_note,
             "batch_id": batch_id,
             "reviewed_at": now,
@@ -530,7 +535,12 @@ class StorageAdapter:
                     .where(candidates.c.id == cand["id"])
                     .values(stage_status=f"reviewed:{verdict}")
                 )
-        return {**row, "name": cand["name"], "normalized_name": cand["normalized_name"]}
+        return {
+            **row,
+            "entered_by": clean_actor,
+            "name": cand["name"],
+            "normalized_name": cand["normalized_name"],
+        }
 
     def delete_review(
         self,
@@ -626,7 +636,21 @@ class StorageAdapter:
             .order_by(human_reviews.c.reviewed_at.desc())
         )
         with self.engine.connect() as conn:
-            return [dict(r) for r in conn.execute(stmt).mappings().all()]
+            rows = [dict(r) for r in conn.execute(stmt).mappings().all()]
+        for r in rows:
+            tags = [str(t) for t in (r.get("reason_tags") or [])]
+            src = next((t.split(":", 1)[1] for t in tags if t.startswith("source:")), None)
+            if src:
+                r["entered_by"] = src
+            else:
+                note = str(r.get("feedback_note") or "")
+                if note.startswith(("Backfilled ", "Rejected in Round ")) or (
+                    "lazy 1-letter riff" in note
+                ):
+                    r["entered_by"] = "agent_bulk"
+                else:
+                    r["entered_by"] = "user"
+        return rows
 
     def list_all_reviews(self) -> list[dict[str, Any]]:
         """Return all human reviews across every project, newest first."""
@@ -648,7 +672,21 @@ class StorageAdapter:
             .order_by(human_reviews.c.reviewed_at.desc())
         )
         with self.engine.connect() as conn:
-            return [dict(r) for r in conn.execute(stmt).mappings().all()]
+            rows = [dict(r) for r in conn.execute(stmt).mappings().all()]
+        for r in rows:
+            tags = [str(t) for t in (r.get("reason_tags") or [])]
+            src = next((t.split(":", 1)[1] for t in tags if t.startswith("source:")), None)
+            if src:
+                r["entered_by"] = src
+            else:
+                note = str(r.get("feedback_note") or "")
+                if note.startswith(("Backfilled ", "Rejected in Round ")) or (
+                    "lazy 1-letter riff" in note
+                ):
+                    r["entered_by"] = "agent_bulk"
+                else:
+                    r["entered_by"] = "user"
+        return rows
 
     def record_evaluation(
         self,

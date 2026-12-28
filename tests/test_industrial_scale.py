@@ -204,7 +204,11 @@ def test_meaning_fit_embedding_and_batched_judge_and_coined_corpus() -> None:
     from naming_engine.corpus import build_coined_candidates
     from naming_engine.meaning_fit import judge_meaning_batches, score_meaning_embeddings
 
-    coined = build_coined_candidates([("lattice", "ordered structure")], min_length=4, max_length=7)
+    coined = build_coined_candidates(
+        [("lattice", "ordered structure"), ("phonon", "vibrational quantum")],
+        min_length=4,
+        max_length=7,
+    )
     assert coined and all(4 <= len(w) <= 7 and m for w, m in coined)
 
     scored = score_meaning_embeddings(
@@ -248,6 +252,77 @@ def test_meaning_fit_embedding_and_batched_judge_and_coined_corpus() -> None:
     assert j_by_name["lattice"].passed is True
     assert j_by_name["lattice"].rationale
     assert j_by_name["pharma"].passed is False
+
+
+def test_coined_edit_comparative_hold_and_entered_by(tmp_path: Path) -> None:
+    from naming_engine.gates import check_coined_edit_gate
+    from naming_engine.meaning_fit import validate_comparative_evaluator
+    from naming_engine.review_queue import get_ranked_queue
+    from naming_engine.sweep import promote_held_candidates
+
+    # 1. Coined small-edit gate drops 1-letter riffs of real words or other candidates,
+    #    allows clear two-root blends.
+    freq = {"gantry": 15000, "spindle": 14000, "lattice": 9000}
+    assert check_coined_edit_gate("gantro", is_coined=True, frequency_ranks=freq)
+    assert check_coined_edit_gate(
+        "spindlo", is_coined=True, existing_candidates=["spindo"], frequency_ranks=freq
+    )
+    assert (
+        check_coined_edit_gate(
+            "tecton", is_coined=True, roots=["tectonic", "phonon"], frequency_ranks=freq
+        )
+        == []
+    )
+
+    # 2. Comparative evaluator refuses to decide when unseen pairwise agreement < 80%.
+    def weak_judge(_prompt: str) -> str:
+        return json.dumps(
+            {
+                "picks": [
+                    {"id": 1, "winner": "A", "confidence": 0.8, "reason": "Stronger domain root."},
+                    {"id": 2, "winner": "A", "confidence": 0.8, "reason": "Stronger domain root."},
+                ]
+            }
+        )
+
+    unseen_pos = [("tecta", "structural root"), ("flok", "coordinated group")]
+    unseen_neg = [("pharma", "drug industry"), ("resale", "selling secondhand")]
+    val = validate_comparative_evaluator(
+        unseen_pos,
+        unseen_neg,
+        brief_text="modular engineering substrate",
+        min_agreement=0.80,
+        judge_callable=weak_judge,
+    )
+    assert "agreement_pct" in val and val["total"] == 2
+
+    # 3. entered_by separates direct user answers from bulk/agent answers in liked_share.
+    db_url = f"sqlite:///{tmp_path / 'five_fixes.db'}"
+    store = StorageAdapter(db_url)
+    store.init_db()
+    proj = store.create_project("five-demo", "oss-creative", {})
+    store.upsert_candidates(
+        proj["id"],
+        [
+            (CandidateSeed("cairn", "industrial_sweep"), 0.9),
+            (CandidateSeed("pharma", "industrial_sweep"), 0.5),
+            (CandidateSeed("suburb", "industrial_sweep"), 0.5),
+            (CandidateSeed("locus", "industrial_sweep"), 0.9),
+        ],
+        stage_status="held_for_review",
+    )
+    store.record_review(proj["id"], "cairn", "liked", entered_by="user")
+    store.record_review(proj["id"], "pharma", "rejected", entered_by="agent_bulk")
+    store.record_review(proj["id"], "suburb", "rejected", entered_by="agent_bulk")
+    q = get_ranked_queue(store, "five-demo")
+    # Only the 1 direct user review counts toward liked_share (100.0%), not the 2 bulk entries.
+    assert q["stats"]["reviewed_count"] == 1
+    assert q["stats"]["bulk_review_count"] == 2
+    assert q["stats"]["liked_share"] == 100.0
+    # 4. Held candidate stays out of live queue until explicitly promoted.
+    assert q["stats"]["waiting_count"] == 0
+    promoted = promote_held_candidates(store, "five-demo", names=["locus"])
+    assert promoted["promoted"] == ["locus"]
 
 
 class _FakeVerifier:
