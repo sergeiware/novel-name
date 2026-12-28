@@ -24,7 +24,8 @@ from naming_engine.profiles import (
     load_riff_operations,
     ranking_lens,
 )
-from naming_engine.quality import score_candidate_quality
+from naming_engine.quality import assess_quality
+from naming_engine.ranking import evaluate_registry_gate, score_candidate_composite
 from naming_engine.review_doc import (
     dictation_label,
     import_review_markdown,
@@ -40,6 +41,13 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
+feedback_app = typer.Typer(
+    name="feedback",
+    help="Record and list verbatim naming feedback.",
+    no_args_is_help=True,
+)
+app.add_typer(feedback_app, name="feedback")
+
 
 def _storage(db: str | None, schema: str | None = None) -> StorageAdapter:
     resolved_schema = schema if schema is not None else os.environ.get("NAMING_ENGINE_DB_SCHEMA")
@@ -52,7 +60,7 @@ def _run(stage: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     """Run a pipeline stage, turning an expected failure into a message and exit code 1."""
     try:
         return stage()
-    except (ValueError, WordNetUnavailableError) as exc:
+    except (ValueError, FileNotFoundError, WordNetUnavailableError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
 
@@ -98,18 +106,41 @@ def cmd_profiles() -> None:
 def cmd_quality(
     name: list[str] = typer.Option(..., "--name", help="Candidate name (repeatable)."),
     suite: str = typer.Option("", "--suite", help="Comma-separated names already in the suite."),
+    profile: str | None = typer.Option(
+        None, "--profile", help="Domain profile for max_syllables budget."
+    ),
+    max_syllables: int | None = typer.Option(
+        None, "--max-syllables", help="Explicit syllable budget override."
+    ),
     json_output: bool = typer.Option(False, "--json", help="Print all scores as JSON."),
 ) -> None:
-    """Score spelling, sound, and separation from existing names."""
-    anchors = suite.split(",")
-    payload = _run(
-        lambda: {
-            "reports": [
-                {"name": word, **asdict(score_candidate_quality(word, suite_anchors=anchors))}
-                for word in name
-            ]
-        }
-    )
+    """Score spelling, sound, composite breakdown, and separation from existing names."""
+    anchors = [a.strip() for a in suite.split(",") if a.strip()]
+
+    def _compute() -> dict[str, Any]:
+        syl_cap = max_syllables
+        if syl_cap is None:
+            syl_cap = load_profile(profile).max_syllables if profile else 2
+        reports = []
+        for word in name:
+            report = assess_quality(word, suite_anchors=anchors, max_syllables=syl_cap)
+            breakdown = score_candidate_composite(
+                word,
+                suite_anchors=anchors,
+                max_syllables=syl_cap,
+            )
+            reports.append(
+                {
+                    "name": word,
+                    **asdict(report),
+                    "quality_score": breakdown.quality_score,
+                    "composite_score": breakdown.composite_score,
+                    "composite_breakdown": breakdown.as_dict(),
+                }
+            )
+        return {"reports": reports}
+
+    payload = _run(_compute)
     reports = payload["reports"]
     if json_output:
         typer.echo(json.dumps(reports, indent=2))
@@ -117,8 +148,178 @@ def cmd_quality(
     for report in reports:
         status = "PASS" if report["passed"] else "FAIL"
         flags = ", ".join(report["flags"])
-        line = f"{report['name']}  {status}  {report['overall']:.2f}"
+        line = (
+            f"{report['name']}  {status}  {report['overall']:.2f}  "
+            f"(composite {report['composite_score']:.1f}/100)"
+        )
         typer.echo(f"{line}  {flags}" if flags else line)
+
+
+@app.command("rank")
+def cmd_rank(
+    project: str = typer.Option(..., "--project", "-p", help="Project slug."),
+    limit: int = typer.Option(25, "--limit", "-n", help="Max ranked candidates to show."),
+    include_disqualified: bool = typer.Option(
+        False, "--include-disqualified", help="Include registry-disqualified candidates."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print full breakdown as JSON."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+) -> None:
+    """Rank project candidates with a transparent 0-100 composite score breakdown."""
+    payload = _run(
+        lambda: pipeline.rank_project(
+            _storage(db),
+            project,
+            limit=limit,
+            include_disqualified=include_disqualified,
+        )
+    )
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2))
+        return
+    rows = payload["candidates"]
+    if not rows:
+        typer.echo(f"No ranked candidates for {project}.")
+        return
+    typer.echo(
+        f"{'NAME':<14} {'GATE':<6} {'COMP':>6} {'QUAL':>6} {'DICT':>6} {'FEED':>6} REASONS/FLAGS"
+    )
+    for row in rows:
+        tags = ", ".join(row["disqualify_reasons"] or row["quality_flags"])
+        typer.echo(
+            f"{row['name']:<14} {row['registry_gate']:<6} {row['composite_score']:>6.1f} "
+            f"{row['quality_score']:>6.1f} {row['dictation_score']:>6.1f} "
+            f"{row['feedback_alignment_score']:>6.1f} {tags}"
+        )
+
+
+@app.command("re-evaluate")
+def cmd_reevaluate(
+    project: str = typer.Option(..., "--project", "-p", help="Project slug."),
+    include_reviewed: bool = typer.Option(
+        False, "--include-reviewed", help="Also re-evaluate already reviewed candidates."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print JSON summary."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+) -> None:
+    """Re-run latest hard registry gate, quality gate, and rankings over all project candidates."""
+    payload = _run(
+        lambda: pipeline.reevaluate_project(
+            _storage(db), project, include_reviewed=include_reviewed
+        )
+    )
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2))
+        return
+    typer.echo(json.dumps(payload, indent=2))
+
+
+@app.command("judge")
+def cmd_judge(
+    project: str = typer.Option(..., "--project", "-p", help="Project slug."),
+    name: list[str] = typer.Option([], "--name", help="Specific candidate name (repeatable)."),
+    limit: int = typer.Option(25, "--limit", "-n", help="Max candidates to evaluate."),
+    backend: str = typer.Option(
+        "heuristic", "--backend", help="Judge backend: heuristic, openai, anthropic, gemini."
+    ),
+    model: str | None = typer.Option(None, "--model", help="Optional model ID override."),
+    no_persist: bool = typer.Option(
+        False, "--no-persist", help="Do not persist verdicts to agent_evaluations."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print verdicts as JSON."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+) -> None:
+    """Evaluate candidates using the outcome-driven LLM-as-Judge rubric."""
+    payload = _run(
+        lambda: pipeline.judge(
+            _storage(db),
+            project,
+            names=name or None,
+            limit=limit,
+            backend=backend,
+            model_id=model,
+            persist=not no_persist,
+        )
+    )
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2))
+        return
+    verdicts = payload["verdicts"]
+    if not verdicts:
+        typer.echo(f"No candidates evaluated for {project}.")
+        return
+    typer.echo(f"{'NAME':<14} {'VERDICT':<8} {'SCORE':>6}  RATIONALE")
+    for v in verdicts:
+        label = "PASS" if v["passed"] else "REJECT"
+        typer.echo(f"{v['name']:<14} {label:<8} {v['composite_score']:>6.1f}  {v['rationale']}")
+
+
+@feedback_app.command("add")
+def cmd_feedback_add(
+    text: str = typer.Option(..., "--text", help="Verbatim feedback text."),
+    project: str | None = typer.Option(None, "--project", "-p", help="Optional project slug."),
+    session: str | None = typer.Option(None, "--session", help="Optional session identifier."),
+    client: str | None = typer.Option(None, "--client", help="Optional client name."),
+    source_ref: str | None = typer.Option(None, "--source-ref", help="Optional source reference."),
+    target: str = typer.Option("global", "--target", help="Target scope (e.g. global, project)."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+) -> None:
+    """Record verbatim naming feedback in the database."""
+
+    def _add() -> dict[str, Any]:
+        store = _storage(db)
+        proj_id = None
+        scope = target
+        if project:
+            proj = store.get_project(project)
+            if not proj:
+                raise ValueError(f"Unknown project: {project}")
+            proj_id = proj["id"]
+            if scope == "global":
+                scope = "project"
+        return store.add_feedback(
+            text,
+            project_id=proj_id,
+            session_id=session,
+            client=client,
+            source_ref=source_ref,
+            target_scope=scope,
+        )
+
+    row = _run(_add)
+    typer.echo(json.dumps(row, indent=2, default=str))
+
+
+@feedback_app.command("list")
+def cmd_feedback_list(
+    project: str | None = typer.Option(None, "--project", "-p", help="Optional project slug."),
+    limit: int = typer.Option(50, "--limit", "-n", help="Max feedback entries to show."),
+    json_output: bool = typer.Option(False, "--json", help="Print entries as JSON."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+) -> None:
+    """List recorded verbatim naming feedback."""
+
+    def _list() -> dict[str, Any]:
+        store = _storage(db)
+        proj_id = None
+        if project:
+            proj = store.get_project(project)
+            if not proj:
+                raise ValueError(f"Unknown project: {project}")
+            proj_id = proj["id"]
+        return {"entries": store.list_feedback(project_id=proj_id, limit=limit)}
+
+    payload = _run(_list)
+    entries = payload["entries"]
+    if json_output:
+        typer.echo(json.dumps(entries, indent=2, default=str))
+        return
+    if not entries:
+        typer.echo("No feedback recorded.")
+        return
+    for entry in entries:
+        scope = entry.get("target_scope", "global")
+        typer.echo(f"[{scope}] {entry['recorded_at']}  {entry['verbatim_text']}")
 
 
 @app.command("eval-suite")
@@ -255,6 +456,9 @@ def cmd_survivors(
     project: str = typer.Option(..., "--project", "-p", help="Project slug."),
     limit: int = typer.Option(25, "--limit", "-n", help="Max survivors to show."),
     include_skipped: bool = typer.Option(False, "--include-skipped", help="Include batch_skipped."),
+    include_disqualified: bool = typer.Option(
+        False, "--include-disqualified", help="Include registry-disqualified candidates."
+    ),
     fmt: str = typer.Option("table", "--format", help="table or json."),
     db: str | None = typer.Option(None, "--db", help="Database URL."),
 ) -> None:
@@ -264,7 +468,18 @@ def cmd_survivors(
     if not proj:
         typer.echo(f"Unknown project: {project}", err=True)
         raise typer.Exit(code=1)
-    rows = store.get_survivors(proj["id"], limit=limit, include_skipped=include_skipped)
+    brief = proj["brief_json"] or {}
+    profile = load_profile(proj["domain_profile"], overrides=brief.get("profile_overrides"))
+    raw_rows = store.get_survivors(proj["id"], limit=None, include_skipped=include_skipped)
+    rows: list[dict[str, Any]] = []
+    for row in raw_rows:
+        gate = evaluate_registry_gate(row.get("collisions"), profile.required_surfaces)
+        row["registry_gate_passed"] = gate.passed
+        row["disqualify_reasons"] = gate.disqualify_reasons
+        if not gate.passed and not include_disqualified:
+            continue
+        rows.append(row)
+    rows = rows[:limit]
     if fmt == "json":
         payload = [
             {
@@ -273,6 +488,8 @@ def cmd_survivors(
                 "rank_score": r["rank_score"],
                 "relevance": r["relevance"],
                 "phonetic_score": r["phonetic_score"],
+                "registry_gate_passed": r["registry_gate_passed"],
+                "disqualify_reasons": r["disqualify_reasons"],
                 "dictation": r["dictation"],
                 "ready_for_review": r["ready_for_review"],
                 "generator": r["generator_name"],
@@ -432,6 +649,11 @@ def cmd_export(
         "--require-reasoning",
         help="Fail a review-md export if any candidate lacks reasoning.",
     ),
+    include_disqualified: bool = typer.Option(
+        False,
+        "--include-disqualified",
+        help="Include registry-disqualified candidates in export.",
+    ),
     output: Path | None = typer.Option(None, "--output", "-o", help="Write output to path."),
     db: str | None = typer.Option(None, "--db", help="Database URL."),
 ) -> None:
@@ -441,21 +663,33 @@ def cmd_export(
     if not proj:
         typer.echo(f"Unknown project: {project}", err=True)
         raise typer.Exit(code=1)
+    brief = proj["brief_json"] or {}
+    profile = load_profile(proj["domain_profile"], overrides=brief.get("profile_overrides"))
     held_back = 0
+    every = store.get_survivors(proj["id"], limit=None)
+    gated: list[dict[str, Any]] = []
+    for row in every:
+        gate = evaluate_registry_gate(row.get("collisions"), profile.required_surfaces)
+        row["registry_gate_passed"] = gate.passed
+        row["disqualify_reasons"] = gate.disqualify_reasons
+        if not gate.passed and not include_disqualified:
+            continue
+        gated.append(row)
     if fmt == "review-md":
         # People only see names that passed dictation.
-        every = store.get_survivors(proj["id"], limit=None)
-        ready = [s for s in every if s["ready_for_review"]]
-        held_back = len(every) - len(ready)
+        ready = [s for s in gated if s["ready_for_review"]]
+        held_back = len(gated) - len(ready)
         survivors = ready[:limit]
     else:
-        survivors = store.get_survivors(proj["id"], limit=limit)
+        survivors = gated[:limit]
     rules = store.get_taste_rules(proj["id"])
     reviews = store.list_reviews(proj["id"])
     payload = {
         "project": {
             "slug": proj["slug"],
             "domain_profile": proj["domain_profile"],
+            "required_surfaces": profile.required_surfaces,
+            "max_syllables": profile.max_syllables,
             "brief": proj["brief_json"],
             "counts": store.project_counts(proj["id"]),
         },
@@ -496,6 +730,8 @@ def cmd_export(
                 "rank_score": s["rank_score"],
                 "relevance": s["relevance"],
                 "phonetic_score": s["phonetic_score"],
+                "registry_gate_passed": s["registry_gate_passed"],
+                "disqualify_reasons": s["disqualify_reasons"],
                 "dictation": s["dictation"],
                 "ready_for_review": s["ready_for_review"],
                 "generator_name": s["generator_name"],
@@ -517,6 +753,8 @@ def cmd_export(
                 reviews,
                 held_back=held_back,
                 require_reasoning=require_reasoning,
+                profile=profile,
+                include_disqualified=include_disqualified,
             )
         except ValueError as exc:
             typer.echo(str(exc), err=True)

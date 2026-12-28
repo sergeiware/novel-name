@@ -24,7 +24,9 @@ runner = CliRunner()
 
 def test_registered_generator_riffs_in_five_ways_with_provenance() -> None:
     # The registry exposes raw plugin output, before the CLI ranks or discards it.
-    profile = load_profile("oss-creative")
+    profile = load_profile(
+        "oss-creative", overrides={"max_syllables": 3, "prefilter": {"max_syllables": 3}}
+    )
     mechanism = "hold queued jobs until a worker is ready"
     frame = {
         "mechanism": mechanism,
@@ -114,7 +116,7 @@ def test_oss_creative_profile_uses_existing_filters_and_verification_tiers() -> 
         "max_length": 9,
         "compound_max_length": 8,
         "min_syllables": 1,
-        "max_syllables": 3,
+        "max_syllables": 2,
         "ascii_slug_only": True,
         "normal_spelling_only": False,
         "ban_posix_binaries": True,
