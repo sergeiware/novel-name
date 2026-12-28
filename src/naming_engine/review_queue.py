@@ -11,6 +11,8 @@ from sqlalchemy import func, select
 
 from naming_engine import pipeline
 from naming_engine.online_learner import (
+    NEGATIVE_VERDICTS,
+    POSITIVE_VERDICTS,
     REASON_TAG_CHOICES,
     VALID_REASON_TAGS,
     OnlineTasteModel,
@@ -156,15 +158,28 @@ def _compute_stats(
         elapsed_hours = max(0.25, (now - earliest_dt).total_seconds() / 3600.0)
     survivors_per_hour = round(recent_survivors / elapsed_hours, 1) if recent_survivors else 0.0
 
-    liked_count = sum(1 for r in reviews if r.get("verdict") in ("liked", "locked"))
-    maybe_count = sum(1 for r in reviews if r.get("verdict") == "shortlisted")
-    rejected_count = sum(1 for r in reviews if r.get("verdict") == "rejected")
+    liked_count = sum(
+        1 for r in reviews if str(r.get("verdict") or "").lower() in ("liked", "like", "locked")
+    )
+    maybe_count = sum(
+        1
+        for r in reviews
+        if str(r.get("verdict") or "").lower() in ("shortlisted", "shortlist", "maybe")
+    )
+    rejected_count = sum(
+        1 for r in reviews if str(r.get("verdict") or "").lower() in NEGATIVE_VERDICTS
+    )
     total_reviewed = len(reviews)
-    liked_share = round((liked_count / total_reviewed) * 100.0, 1) if total_reviewed else 0.0
+    positive_total = sum(
+        1 for r in reviews if str(r.get("verdict") or "").lower() in POSITIVE_VERDICTS
+    )
+    liked_share = round((positive_total / total_reviewed) * 100.0, 1) if total_reviewed else 0.0
 
     recent_20 = reviews[:20]
-    recent_likes = sum(1 for r in recent_20 if r.get("verdict") in ("liked", "locked"))
-    recent_liked_share = round((recent_likes / len(recent_20)) * 100.0, 1) if recent_20 else 0.0
+    recent_pos = sum(
+        1 for r in recent_20 if str(r.get("verdict") or "").lower() in POSITIVE_VERDICTS
+    )
+    recent_liked_share = round((recent_pos / len(recent_20)) * 100.0, 1) if recent_20 else 0.0
 
     return {
         "checked_count": checked_count,
@@ -250,9 +265,9 @@ def get_ranked_queue(
     tone_profile = str(profile.scoring.get("tone_profile", "organic_grounded"))
 
     reviewed_names = store.get_reviewed_names(project_id)
-    reviews = store.list_reviews(project_id)
+    all_reviews = store.list_all_reviews()
     taste_rules = store.get_taste_rules(project_id)
-    model = build_online_model(store, project, reviews)
+    model = build_online_model(store, project, all_reviews)
 
     statuses = list(QUEUE_READY_STATUSES if include_soft else ("verified_clean",))
     if include_filtered:
@@ -273,6 +288,12 @@ def get_ranked_queue(
         if c["stage_status"] != "filtered" and _has_blocking_collision(colls, required_surfaces):
             continue
         dict_info = dictation_map.get(c["id"])
+        if (
+            dict_info
+            and dict_info.get("status") == "failed"
+            and not dict_info.get("replacement_safe")
+        ):
+            continue
         eval_info = evals_map.get(c["id"]) or {}
         if not _has_meaning_evaluation(eval_info):
             continue
@@ -285,7 +306,7 @@ def get_ranked_queue(
             collisions=colls,
             required_surfaces=required_surfaces,
             dictation_info=dict_info,
-            reviews=reviews,
+            reviews=all_reviews,
             taste_rules=taste_rules,
             tone_profile=tone_profile,
             max_syllables=max_syllables,
@@ -363,7 +384,7 @@ def get_ranked_queue(
         store,
         project,
         waiting_count=waiting_count,
-        reviews=reviews,
+        reviews=all_reviews,
         model_diag=model.diagnostics.as_dict(),
     )
     return {

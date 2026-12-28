@@ -274,3 +274,96 @@ def test_queue_cli_next_answer_status(tmp_path: Path) -> None:
     ans_data = json.loads(ans.output)
     assert ans_data["stats"]["waiting_count"] == 5
     assert first not in [i["name"] for i in ans_data["queue"]]
+
+
+def test_cross_project_history_and_legacy_verdict_normalization(tmp_path: Path) -> None:
+    store, _ = _seed_project(tmp_path)
+    other = store.create_project("other-proj", "oss-creative", {"description": "Other"})
+    store.upsert_candidates(
+        other["id"],
+        [
+            (CandidateSeed(name="mira", generator_name="lexicon", generation_meta={}), 0.9),
+            (CandidateSeed(name="stellarium", generator_name="lexicon", generation_meta={}), 0.8),
+        ],
+        stage_status="verified_clean",
+    )
+    store.record_review(other["id"], "mira", "liked")
+    store.record_review(other["id"], "stellarium", "rejected", reason_tags=["too_long"])
+
+    q = get_ranked_queue(store, "demo-proj", limit=10)
+    assert q["stats"]["reviewed_count"] == 2
+    assert q["stats"]["liked_count"] == 1
+    assert q["stats"]["rejected_count"] == 1
+    assert q["stats"]["liked_share"] == 50.0
+
+    legacy_model = OnlineTasteModel(
+        [
+            {"name": "kora", "normalized_name": "kora", "verdict": "like", "reason_tags": []},
+            {"name": "luma", "normalized_name": "luma", "verdict": "shortlist", "reason_tags": []},
+            {
+                "name": "hyperionium",
+                "normalized_name": "hyperionium",
+                "verdict": "reject",
+                "reason_tags": ["too_long"],
+            },
+            {
+                "name": "chronolith",
+                "normalized_name": "chronolith",
+                "verdict": "reject",
+                "reason_tags": ["too_long"],
+            },
+        ]
+    )
+    assert len(legacy_model.positives) == 2
+    assert len(legacy_model.negatives) == 2
+
+
+def test_sentence_dictation_common_word_collision_fails_and_drops_from_queue(
+    tmp_path: Path,
+) -> None:
+    from naming_engine.dictation import DictationResult, _check_name
+
+    class FakeSpeaker:
+        name = "fake-speaker"
+
+        def speak(self, text: str, voice: str) -> bytes:
+            return text.encode("utf-8")
+
+    class FakeTranscriber:
+        name = "fake-transcriber"
+
+        def transcribe(self, audio: bytes, model: str) -> str:
+            return "I am shipping goat today"
+
+    settings = {
+        "sentences": ["I am shipping {} today", "Open {} now"],
+        "voices": ["v1"],
+        "models": ["m1"],
+        "pass_share": 0.7,
+        "engine_label": "fake",
+    }
+    result = _check_name("gote", settings, FakeSpeaker(), FakeTranscriber())
+    assert result.status == "failed"
+    assert result.replacement_safe is False
+    assert "common_word_collision:goat" in result.reason
+
+    store, _ = _seed_project(tmp_path)
+    proj = store.get_project("demo-proj")
+    assert proj is not None
+    cands = {c["normalized_name"]: c["id"] for c in store.list_candidates(proj["id"])}
+    store.record_dictation(
+        cands["kestrel"],
+        DictationResult(
+            name="kestrel",
+            status="failed",
+            heard=0,
+            total=2,
+            pass_share=0.0,
+            engine="test",
+            replacement_safe=False,
+            reason="common_word_collision:goat",
+        ),
+    )
+    q = get_ranked_queue(store, "demo-proj", limit=20)
+    assert "kestrel" not in [item["name"] for item in q["queue"]]
+    assert q["stats"]["waiting_count"] == 5

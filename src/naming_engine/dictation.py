@@ -402,8 +402,8 @@ def count_name(name: str, text: str) -> int:
     return found
 
 
-def _replacement_token(sentence: str, text: str) -> str | None:
-    """Extract one token when the words around the name were transcribed intact."""
+def _extract_heard_token(sentence: str, text: str) -> str | None:
+    """Extract the single substituted word when the surrounding sentence matches intact."""
     if sentence.count("{}") != 1:
         return None
     before, after = sentence.lower().split("{}")
@@ -415,10 +415,24 @@ def _replacement_token(sentence: str, text: str) -> str | None:
     if words[: len(prefix)] != prefix or words[len(prefix) + 1 :] != suffix:
         return None
     token = words[len(prefix)]
-    # CMUdict is already bundled and includes both ordinary words and familiar names.
-    if len(token) >= 3 and token.isascii() and token.isalpha() and token not in cmu_entries():
+    if len(token) >= 3 and token.isascii() and token.isalpha():
         return token
     return None
+
+
+def _replacement_token(sentence: str, text: str) -> str | None:
+    """Extract one rare non-dictionary token when the words around the name were intact."""
+    token = _extract_heard_token(sentence, text)
+    if token is None:
+        return None
+    if token not in cmu_entries() and token not in COMMON_SPOKEN_WORDS:
+        return token
+    return None
+
+
+def _is_common_word(token: str) -> bool:
+    low = token.lower()
+    return low in COMMON_SPOKEN_WORDS or low in cmu_entries()
 
 
 def _check_name(
@@ -427,6 +441,8 @@ def _check_name(
     heard = total = 0
     misheard: list[dict[str, str]] = []
     replacements: Counter[str] = Counter()
+    common_collisions: Counter[str] = Counter()
+    target_norm = re.sub(r"[^a-z0-9]", "", name.lower())
     for sentence in settings["sentences"]:
         said = sentence.replace("{}", name.replace("-", " "))
         for voice in settings["voices"]:
@@ -434,20 +450,29 @@ def _check_name(
             for model in settings["models"]:
                 text = transcriber.transcribe(audio, model)
                 total += 1
-                # A name like "run" is also in the sentence, so every use must come back.
                 if count_name(name, text) >= count_name(name, said):
                     heard += 1
                 else:
                     misheard.append({"voice": voice, "model": model, "said": said, "heard": text})
-                    if token := _replacement_token(sentence, text):
-                        replacements[token] += 1
+                    heard_tok = _extract_heard_token(sentence, text)
+                    if heard_tok and heard_tok != target_norm:
+                        if _is_common_word(heard_tok):
+                            common_collisions[heard_tok] += 1
+                        else:
+                            replacements[heard_tok] += 1
     share = float(settings["pass_share"])
-    passed = heard / total >= share
+    common_hits = sum(common_collisions.values())
+    common_word_failed = common_hits > 0 and common_hits * 4 >= total
+    passed = (heard / total >= share) and not common_word_failed
     replacement = (
         next((token for token, count in replacements.items() if count * 10 >= total * 7), None)
-        if not passed
+        if not passed and not common_collisions
         else None
     )
+    reason = ""
+    if not passed and common_collisions:
+        top_word = common_collisions.most_common(1)[0][0]
+        reason = f"common_word_collision:{top_word}"
     return DictationResult(
         name=name,
         status="passed" if passed else "failed",
@@ -456,6 +481,7 @@ def _check_name(
         pass_share=share,
         engine=f"{speaker.name}+{transcriber.name}",
         misheard=misheard,
+        reason=reason,
         replacement_safe=replacement is not None,
         suggested_replacement=replacement,
     )
