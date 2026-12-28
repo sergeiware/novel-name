@@ -179,6 +179,17 @@ def _clippings(root: str) -> Iterator[str]:
         yield from (root[:size], root[-size:], root[middle : middle + size])
 
 
+def _vowel_riffs(root: str) -> Iterator[str]:
+    """Single-vowel shifts on crisp 4-7 letter roots (e.g. bento -> binto, benta)."""
+    if not (4 <= len(root) <= 7):
+        return
+    for idx, ch in enumerate(root):
+        if ch in "aeiou":
+            for alt in "aeiou":
+                if alt != ch:
+                    yield root[:idx] + alt + root[idx + 1 :]
+
+
 def _respellings(root: str) -> Iterator[str]:
     for pattern, replacement in RESPELLINGS:
         for match in pattern.finditer(root):
@@ -217,11 +228,13 @@ class CreativeRiffer:
         )
         lexicon, excluded_domains, excluded_words = frame_domains(frame, DEFAULT_DOMAINS)
         domain_of = {word: domain for domain, words in lexicon.items() for word in words}
-        roots_by_domain = {domain: [] for domain in lexicon}
+        roots_by_domain: dict[str, list[tuple[str, str]]] = {}
         for root in dict.fromkeys(anchors):
             domain = domain_of.get(root, "brief")
             if root not in excluded_words and domain not in excluded_domains:
                 roots_by_domain.setdefault(domain, []).append((domain, root))
+        for domain in lexicon:
+            roots_by_domain.setdefault(domain, [])
         for root, domain in domain_of.items():
             if root not in anchors:
                 roots_by_domain[domain].append((domain, root))
@@ -266,6 +279,7 @@ class CreativeRiffer:
             riff("clipping", _clippings, "Keeps a compact piece of {root}"),
             blends(),
             riff("root_derivation", _derivations, "Adds a short ending to {root}"),
+            riff("vowel_riff", _vowel_riffs, "Shifts a vowel in {root} for a fresh open variant"),
         )
         if frame.get("allow_respellings") is True:
             streams = (
