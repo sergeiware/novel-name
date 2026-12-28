@@ -13,11 +13,11 @@ from naming_engine.quality import estimate_syllables, levenshtein
 
 @lru_cache(maxsize=4096)
 def _is_wordnet_entry(word: str) -> bool:
-    """Return True if word has an entry in English WordNet (cached; graceful fallback)."""
+    """Return True if word is a lowercase lemma in English WordNet (O(1) cached set)."""
     try:
-        from naming_engine.lexicon import english
+        from naming_engine.lexicon import lemmas
 
-        return bool(english().synsets(word))
+        return word in lemmas()
     except Exception:
         return False
 

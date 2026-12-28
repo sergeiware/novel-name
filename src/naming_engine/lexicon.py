@@ -9,6 +9,8 @@ import cmudict
 import wn
 from wn.morphy import Morphy
 
+wn.config.allow_multithreading = True
+
 DEFAULT_LEXICON = "oewn:2024"
 MIN_COMPOUND_PART = 3
 # Word-forming endings that are also dictionary words, so "spineless" is not a compound.
