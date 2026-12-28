@@ -73,15 +73,47 @@ function updateUndoButton() {
     : `↩ Undo <span class="kbd">Z</span>`;
 }
 
+let activeSpeech = null;
+
+function updateSpeechButtons() {
+  document.querySelectorAll("[data-speak]").forEach((button) => {
+    const pressed = activeSpeech?.name === button.dataset.speak && activeSpeech.slow === (button.dataset.slow === "true");
+    button.setAttribute("aria-pressed", String(pressed));
+  });
+}
+
+function bindSpeechButtons() {
+  document.querySelectorAll("[data-speak]").forEach((button) => {
+    button.onclick = () => speak(button.dataset.speak, button.dataset.slow === "true");
+  });
+  updateSpeechButtons();
+}
+
 function speak(name, slow = false) {
-  if (!("speechSynthesis" in window)) {
-    showToast("Speech playback unavailable in this browser");
+  if (!window.speechSynthesis || typeof SpeechSynthesisUtterance !== "function") {
+    showToast("This device cannot speak");
     return;
   }
+  activeSpeech = null;
   window.speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(name);
-  u.rate = slow ? 0.7 : 0.95;
-  window.speechSynthesis.speak(u);
+  const utterance = new SpeechSynthesisUtterance(name);
+  utterance.rate = slow ? 0.7 : 0.95;
+  const finish = (failed = false) => {
+    if (activeSpeech?.utterance !== utterance) return;
+    activeSpeech = null;
+    updateSpeechButtons();
+    if (failed) showToast("This device cannot speak");
+  };
+  utterance.onend = () => finish();
+  utterance.onerror = () => finish(true);
+  activeSpeech = { name, slow, utterance };
+  updateSpeechButtons();
+  showToast(`Speaking ${name}`);
+  try {
+    window.speechSynthesis.speak(utterance);
+  } catch {
+    finish(true);
+  }
 }
 
 function receiptClass(status) {
@@ -92,6 +124,10 @@ function receiptClass(status) {
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function humanize(value) {
+  return String(value ?? "").replaceAll("_", " ");
 }
 
 function deltaHtml(d) {
@@ -134,7 +170,7 @@ function renderStats() {
     `<span>Waiting: <strong>${s.waiting_count}</strong></span>`,
     `<span>Survivors/hr: <strong>${s.survivors_per_hour}</strong></span>`,
     `<span>Liked: <strong>${s.liked_share}%</strong> <small>(recent 20: ${s.recent_liked_share}%)</small></span>`,
-    `<span>Model: <strong>${esc(m.status || "baseline")}${acc}</strong></span>`,
+    `<span>Model: <strong>${esc(humanize(m.status || "baseline"))}${acc}</strong></span>`,
     saving,
   ].filter(Boolean).join("");
   updateProjectWaitingCount(s.waiting_count);
@@ -145,7 +181,7 @@ function renderReceipts(item) {
   const pills = [];
   for (const [surface, info] of Object.entries(item.receipts || {})) {
     const cls = receiptClass(info.status);
-    const label = `${surface}: ${info.status}`;
+    const label = `${humanize(surface)}: ${humanize(info.status)}`;
     if (info.url) {
       pills.push(`<a class="pill ${cls}" href="${esc(info.url)}" target="_blank" rel="noopener">${esc(label)}</a>`);
     } else {
@@ -153,7 +189,7 @@ function renderReceipts(item) {
     }
   }
   const dict = item.dictation || { status: "not_tested" };
-  pills.push(`<span class="pill ${receiptClass(dict.status)}">dictation: ${esc(dict.status)}</span>`);
+  pills.push(`<span class="pill ${receiptClass(dict.status)}">dictation: ${esc(humanize(dict.status))}</span>`);
   return pills.join("");
 }
 
@@ -173,7 +209,7 @@ function renderFocus() {
     item.domain ? `Domain: ${item.domain}` : "",
     `${item.length} letters`,
     `${item.syllables} syl`,
-    item.generator_name ? `source: ${item.generator_name}` : "",
+    item.generator_name ? `source: ${humanize(item.generator_name)}` : "",
   ].filter(Boolean).join(" · ");
   const draftNote = state.rowNotes[item.name] || "";
 
@@ -187,16 +223,16 @@ function renderFocus() {
         </div>
       </div>
       <div class="audio-bar">
-        <button class="btn-sm" id="btnSpeak" type="button">🔊 Listen <span class="kbd">Space</span></button>
-        <button class="btn-sm" id="btnSpeakSlow" type="button">🐢 Slow</button>
-        <span class="pill">${esc(item.stage_status)}</span>
+        <button class="btn-sm" id="btnSpeak" data-speak="${esc(item.name)}" type="button">🔊 Listen <span class="kbd">Space</span></button>
+        <button class="btn-sm" id="btnSpeakSlow" data-speak="${esc(item.name)}" data-slow="true" type="button">🐢 Slow</button>
+        <span class="pill">${esc(humanize(item.stage_status))}</span>
         ${item.taste_delta ? `<span class="pill ${item.taste_delta > 0 ? "ok" : "warn"}">taste ${item.taste_delta > 0 ? "+" : ""}${item.taste_delta}</span>` : ""}
       </div>
       <p class="meaning">${esc(meaningLine)}</p>
       <div class="meta-line">${esc(originBits)}</div>
       <div class="receipts">${renderReceipts(item)}</div>
       <div class="reasons" id="reasonChips">
-        ${reasons.map((r) => `<button type="button" class="chip ${state.selectedReasons.has(r.id) ? "selected" : ""}" aria-pressed="${state.selectedReasons.has(r.id)}" data-reason="${esc(r.id)}">${esc(r.label)}</button>`).join("")}
+        ${reasons.map((r) => `<button type="button" class="chip ${state.selectedReasons.has(r.id) ? "selected" : ""}" aria-pressed="${state.selectedReasons.has(r.id)}" data-reason="${esc(r.id)}">${esc(humanize(r.label))}</button>`).join("")}
       </div>
       <input type="text" id="noteInput" class="note-input" value="${esc(draftNote)}" placeholder="Optional note (free text, press F)…" aria-label="Optional feedback note">
       <div class="actions">
@@ -208,8 +244,7 @@ function renderFocus() {
   `;
   const noteInput = document.getElementById("noteInput");
   noteInput.oninput = () => { state.rowNotes[item.name] = noteInput.value; };
-  document.getElementById("btnSpeak").onclick = () => speak(item.name, false);
-  document.getElementById("btnSpeakSlow").onclick = () => speak(item.name, true);
+  bindSpeechButtons();
   document.querySelectorAll("#reasonChips .chip").forEach((btn) => {
     btn.onclick = () => {
       const id = btn.dataset.reason;
@@ -232,18 +267,18 @@ function renderList(scrollToFocused = false) {
     return;
   }
   clampFocus();
-  main.innerHTML = `<div class="list-table" role="listbox" aria-label="Ranked candidates">${queue.map((item, idx) => {
+  main.innerHTML = `<div class="list-table" role="list" aria-label="Ranked candidates">${queue.map((item, idx) => {
     const isFocused = idx === state.focusedIndex;
     const fitLine = item.rationale || [item.meaning, item.origin ? `Origin: ${item.origin}` : ""].filter(Boolean).join(" · ") || `${item.length} letters · ${item.syllables} syl`;
     const draftNote = state.rowNotes[item.name] || "";
     return `
-    <div class="list-row ${isFocused ? "focused" : ""}" role="option" aria-selected="${isFocused ? "true" : "false"}" data-index="${idx}" data-candidate="${esc(item.name)}" data-focused="${isFocused ? "true" : "false"}">
+    <div class="list-row ${isFocused ? "focused" : ""}" role="listitem" data-index="${idx}" data-candidate="${esc(item.name)}" data-focused="${isFocused ? "true" : "false"}">
       <div class="list-main">
         <div class="list-title">
           <span class="pill">#${item.rank}</span>
-          <span class="list-name">${esc(item.name)}</span>
+          <button type="button" class="list-name" aria-pressed="${isFocused}" data-select-index="${idx}">${esc(item.name)}</button>
           ${deltaHtml(item.rank_delta)}
-          <button type="button" class="btn-sm" data-speak="${esc(item.name)}" title="Listen (Space)">🔊</button>
+          <button type="button" class="btn-sm" data-speak="${esc(item.name)}" aria-label="Listen to ${esc(item.name)}" title="Listen (Space)">🔊</button>
           <span class="pill">${item.queue_score.toFixed(1)}</span>
           <span class="meta-line" data-inline="true">${item.length}L · ${item.syllables} syl</span>
         </div>
@@ -271,6 +306,12 @@ function renderList(scrollToFocused = false) {
       }
     };
   });
+  main.querySelectorAll("[data-select-index]").forEach((button) => {
+    button.onclick = () => {
+      state.focusedIndex = Number(button.dataset.selectIndex);
+      updateListFocusClasses(false);
+    };
+  });
   main.querySelectorAll(".row-note").forEach((inp) => {
     inp.onfocus = () => {
       const row = inp.closest(".list-row");
@@ -284,9 +325,7 @@ function renderList(scrollToFocused = false) {
       state.rowNotes[inp.dataset.noteFor] = inp.value;
     };
   });
-  main.querySelectorAll("[data-speak]").forEach((b) => {
-    b.onclick = (e) => { e.stopPropagation(); speak(b.dataset.speak, false); };
-  });
+  bindSpeechButtons();
   main.querySelectorAll(".mini-act").forEach((b) => {
     b.onclick = (e) => { e.stopPropagation(); sendAnswer(b.dataset.name, b.dataset.action); };
   });
@@ -303,7 +342,7 @@ function updateListFocusClasses(scrollIntoView = true) {
     const idx = Number(row.dataset.index);
     const active = idx === state.focusedIndex;
     row.classList.toggle("focused", active);
-    row.setAttribute("aria-selected", active ? "true" : "false");
+    row.querySelector("[data-select-index]").setAttribute("aria-pressed", String(active));
     row.dataset.focused = active ? "true" : "false";
     if (active && scrollIntoView) {
       row.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -326,10 +365,10 @@ function renderCandidates() {
       <div class="list-main">
         <div class="list-title">
           <span class="list-name">${esc(item.name)}</span>
-          <span class="pill ${cls}">${esc(badge)}</span>
-          <button type="button" class="btn-sm" data-speak="${esc(item.name)}" title="Listen">🔊</button>
+          <span class="pill ${cls}">${esc(humanize(badge))}</span>
+          <button type="button" class="btn-sm" data-speak="${esc(item.name)}" aria-label="Listen to ${esc(item.name)}" title="Listen">🔊</button>
           <span class="meta-line" data-inline="true">${item.length}L · ${item.syllables} syl</span>
-          ${(item.reason_tags || []).map((t) => `<span class="pill">${esc(t)}</span>`).join("")}
+          ${(item.reason_tags || []).map((t) => `<span class="pill">${esc(humanize(t))}</span>`).join("")}
         </div>
         <div class="list-fit">${esc(fitLine)}</div>
         ${item.feedback_note ? `<div class="meta-line" data-note-meta="true">Note: ${esc(item.feedback_note)}</div>` : ""}
@@ -337,9 +376,7 @@ function renderCandidates() {
       </div>
     </div>`;
   }).join("")}</div>`;
-  main.querySelectorAll("[data-speak]").forEach((b) => {
-    b.onclick = (e) => { e.stopPropagation(); speak(b.dataset.speak, false); };
-  });
+  bindSpeechButtons();
 }
 
 function renderHistory() {
@@ -353,8 +390,8 @@ function renderHistory() {
       <div class="list-main">
         <div class="list-title">
           <span class="list-name">${esc(h.name)}</span>
-          <span class="pill ${h.verdict === "liked" || h.verdict === "locked" ? "ok" : h.verdict === "shortlisted" ? "warn" : "bad"}">${esc(h.verdict)}</span>
-          ${(h.reason_tags || []).map((t) => `<span class="pill">${esc(t)}</span>`).join("")}
+          <span class="pill ${h.verdict === "liked" || h.verdict === "locked" ? "ok" : h.verdict === "shortlisted" ? "warn" : "bad"}">${esc(humanize(h.verdict))}</span>
+          ${(h.reason_tags || []).map((t) => `<span class="pill">${esc(humanize(t))}</span>`).join("")}
         </div>
         ${h.feedback_note ? `<div class="meta-line" data-history-note="true">${esc(h.feedback_note)}</div>` : ""}
       </div>
@@ -603,7 +640,7 @@ document.querySelectorAll(".tab").forEach((t) => {
 
 document.addEventListener("keydown", (e) => {
   const tag = (e.target && e.target.tagName) || "";
-  const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+  const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable;
   const k = e.key.toLowerCase();
 
   if (inInput) {
@@ -613,6 +650,8 @@ document.addEventListener("keydown", (e) => {
     }
     return;
   }
+
+  if ((e.key === " " || e.key === "Enter") && (tag === "BUTTON" || e.target?.closest?.("button"))) return;
 
   if ((e.metaKey || e.ctrlKey) && k === "z") {
     e.preventDefault();
@@ -686,8 +725,10 @@ const live = createLiveClient({
   },
 });
 function drawAge(view = live.state()) {
-  document.getElementById("liveStatus").textContent =
-    `${view.stale ? "Stale · " : ""}${formatAge(view.ageSeconds)} · ${view.mode}`;
+  const status = view.stale ? "Offline" : view.mode === "sse" ? "Live" :
+    view.mode === "poll" ? `Checking every ${__LIVE_OPTIONS__.pollIntervalSeconds} s` : "Connecting";
+  const age = view.ageSeconds == null ? "no data yet" : `updated ${formatAge(view.ageSeconds)}`;
+  document.getElementById("liveStatus").textContent = `${status}, ${age}`;
 }
 attachPullToRefresh({ refresh: () => live.refresh() });
 setInterval(() => drawAge(), 1000);
