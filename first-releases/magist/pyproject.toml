@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "magist"
+version = "0.0.1"
+description = "Show Beads issues as a task board in the terminal"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+classifiers = ["Development Status :: 2 - Pre-Alpha", "Environment :: Console"]
+dependencies = []
+
+[project.scripts]
+magist = "magist.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/magist"]

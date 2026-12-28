@@ -38,6 +38,9 @@ dev = [
 novel-name = "naming_engine.cli:app"
 nn = "naming_engine.cli:app"
 
+[tool.hatch.build.targets.sdist]
+exclude = ["/first-releases", "/tests/test_first_releases.py"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/naming_engine"]
 

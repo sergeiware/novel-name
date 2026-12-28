@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "binto"
+version = "0.0.1"
+description = "One checked list of your self-hosted web apps, with health checks"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+classifiers = ["Development Status :: 2 - Pre-Alpha", "Environment :: Console"]
+dependencies = ["httpx>=0.28", "pyyaml>=6.0"]
+
+[project.scripts]
+binto = "binto.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/binto"]

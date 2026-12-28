@@ -1,0 +1,33 @@
+name: First releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Package to publish on PyPI
+        required: true
+        type: choice
+        options: [binto, magist, mezzi]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PACKAGE: ${{ inputs.package }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - name: Build and publish
+        run: |
+          uv build --wheel --no-config --out-dir "$RUNNER_TEMP/dist" "first-releases/$PACKAGE"
+          uv publish --no-config --trusted-publishing always "$RUNNER_TEMP"/dist/*
