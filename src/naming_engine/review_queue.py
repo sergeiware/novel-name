@@ -24,6 +24,7 @@ from naming_engine.storage.schema import candidates, generation_runs
 LOGGER = logging.getLogger(__name__)
 
 ACTION_TO_VERDICT: dict[str, str] = {
+    "yes": "liked",
     "like": "liked",
     "liked": "liked",
     "maybe": "shortlisted",
@@ -428,6 +429,31 @@ def submit_answer(
         },
         **after,
     }
+
+
+def undo_answer(
+    store: StorageAdapter,
+    project_slug: str,
+    *,
+    review_id: str | None = None,
+    name: str | None = None,
+    restore_stage_status: str = "verified_clean",
+    limit: int = 100,
+) -> dict[str, Any]:
+    """Revert a recorded review in storage and return the refreshed ranked queue."""
+    project = store.get_project(project_slug)
+    if project is None:
+        raise ValueError(f"Unknown project: {project_slug!r}")
+    deleted = store.delete_review(
+        project["id"],
+        review_id=review_id,
+        name=name,
+        restore_stage_status=restore_stage_status,
+    )
+    if deleted is None:
+        raise ValueError("No review found to undo")
+    after = get_ranked_queue(store, project_slug, limit=limit)
+    return {"undone": deleted, **after}
 
 
 def list_projects_summary(store: StorageAdapter) -> list[dict[str, Any]]:
