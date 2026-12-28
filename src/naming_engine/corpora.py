@@ -184,31 +184,92 @@ _WN_LEXNAME_TO_FIELD: dict[str, str] = {
 }
 
 _ALLOWED_POS: frozenset[str] = frozenset({"noun", "adj", "verb", "adv", "intj", "root", "coined"})
-_SKIP_GLOSS_PREFIXES: tuple[str, ...] = (
-    "inflection of ",
-    "plural of ",
-    "past tense of ",
-    "present participle of ",
-    "past participle of ",
-    "first-person ",
-    "second-person ",
-    "third-person ",
-    "feminine of ",
-    "masculine of ",
-    "neuter of ",
-    "diminutive of ",
-    "alternative spelling of ",
-    "alternative form of ",
-    "obsolete spelling of ",
-    "obsolete form of ",
-    "archaic form of ",
-    "rōmaji transcription of ",
-    "romaji transcription of ",
-    "misspelling of ",
+_SKIP_SENSE_TAGS: frozenset[str] = frozenset(
+    {
+        "form-of",
+        "alt-of",
+        "inflection-of",
+        "obsolete",
+        "archaic",
+        "dated",
+        "misspelling",
+        "abbreviation",
+        "initialism",
+        "acronym",
+        "romanization",
+        "eye-dialect",
+        "pronunciation-spelling",
+    }
+)
+_SKIP_GLOSS_SUBSTRINGS: tuple[str, ...] = (
+    "inflection of",
+    "conjugation of",
+    "declension of",
+    "plural of",
+    "singular of",
+    "past tense of",
+    "present tense of",
+    "future tense of",
+    "participle of",
+    "gerund of",
+    "subjunctive",
+    "indicative",
+    "imperative",
+    "optative",
+    "connegative",
+    "nominative",
+    "genitive",
+    "dative",
+    "accusative",
+    "ablative",
+    "vocative",
+    "locative",
+    "partitive",
+    "inessive",
+    "elative",
+    "illative",
+    "adessive",
+    "allative",
+    "essive",
+    "translative",
+    "first-person",
+    "second-person",
+    "third-person",
+    "first/third-person",
+    "superlative of",
+    "comparative of",
+    "feminine of",
+    "masculine of",
+    "neuter of",
+    "diminutive of",
+    "augmentative of",
+    "alternative spelling of",
+    "alternative form of",
+    "obsolete spelling of",
+    "obsolete form of",
+    "archaic form of",
+    "rōmaji transcription of",
+    "romaji transcription of",
+    "misspelling of",
+    "eye dialect of",
+    "pronunciation spelling of",
+    "only used in ",
     "surname",
     "a male given name",
     "a female given name",
 )
+
+
+def _is_inflection_sense(sense: dict[str, Any]) -> bool:
+    if sense.get("form_of") or sense.get("alt_of"):
+        return True
+    tags = {str(t).strip().lower() for t in (sense.get("tags") or []) if isinstance(t, str)}
+    return bool(tags & _SKIP_SENSE_TAGS)
+
+
+def _is_inflection_gloss(gloss: str) -> bool:
+    low = gloss.lower()
+    return any(needle in low for needle in _SKIP_GLOSS_SUBSTRINGS)
 
 _WIKI_TERM_RE = re.compile(
     r"(?:^|\n)(?:;\s*(?:\{\{(?:term|anchor|vanchor)\|)?([A-Za-z][A-Za-z-]{2,20})|\{\{term\|([A-Za-z][A-Za-z-]{2,20}))",
@@ -398,13 +459,14 @@ def iter_kaikki_jsonl(
             senses = [s for s in (entry.get("senses") or []) if isinstance(s, dict)]
             meaning = ""
             for sense in senses:
+                if _is_inflection_sense(sense):
+                    continue
                 glosses = sense.get("glosses") or sense.get("raw_glosses") or []
                 for g in glosses:
                     g_clean = str(g).strip()
                     if not g_clean:
                         continue
-                    g_low = g_clean.lower()
-                    if any(g_low.startswith(pref) for pref in _SKIP_GLOSS_PREFIXES):
+                    if _is_inflection_gloss(g_clean):
                         continue
                     meaning = g_clean[:260]
                     break
@@ -879,7 +941,7 @@ def sync_corpora(
             max_syllables=max_syllables,
             lexicon=lexicon,
         )
-        stored = store.upsert_lexical_entries(rows)
+        stored = store.replace_lexical_source(src_clean, rows)
         total_dump_bytes += dump_bytes
 
         # Harvest up to 120 domain-tagged roots per source for coined root blends/riffs.
@@ -942,7 +1004,7 @@ def sync_corpora(
             max_syllables=max_syllables,
             lexicon=lexicon,
         )
-        stored = store.upsert_lexical_entries(rows)
+        stored = store.replace_lexical_source("coined", rows)
         store.upsert_corpus_source(
             {
                 "source": "coined",
