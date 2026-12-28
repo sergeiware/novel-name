@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -42,6 +44,130 @@ def _strip_prefix(path: str, prefix: str) -> str:
     return path
 
 
+def _slice_queue_payload(payload: dict[str, Any], *, offset: int, limit: int) -> dict[str, Any]:
+    full_queue = list(payload.get("queue") or [])
+    safe_offset = max(0, offset)
+    safe_limit = max(1, limit)
+    page = full_queue[safe_offset : safe_offset + safe_limit]
+    return {
+        **payload,
+        "queue": page,
+        "offset": safe_offset,
+        "limit": safe_limit,
+        "total_waiting": len(full_queue),
+        "has_more": (safe_offset + len(page)) < len(full_queue),
+    }
+
+
+class _QueueCache:
+    """Thread-safe warm cache for sub-100ms initial queue loads with background refresh."""
+
+    def __init__(self, store: StorageAdapter, *, ttl_seconds: float = 15.0) -> None:
+        self._store = store
+        self._ttl = ttl_seconds
+        self._lock = threading.Lock()
+        self._projects: list[dict[str, Any]] | None = None
+        self._projects_at: float = 0.0
+        self._queues: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._refreshing: set[str] = set()
+
+    def _refresh_projects_sync(self) -> list[dict[str, Any]]:
+        summary = list_projects_summary(self._store)
+        with self._lock:
+            self._projects = summary
+            self._projects_at = time.monotonic()
+        return summary
+
+    def _refresh_queue_sync(self, project: str) -> dict[str, Any]:
+        payload = get_ranked_queue(self._store, project, limit=500)
+        now = time.monotonic()
+        with self._lock:
+            self._queues[project] = (now, payload)
+            if self._projects is not None:
+                waiting = int((payload.get("stats") or {}).get("waiting_count", 0))
+                for p in self._projects:
+                    if p.get("slug") == project:
+                        p["waiting_count"] = waiting
+                        break
+        return payload
+
+    def _spawn_refresh(self, key: str, fn: Any) -> None:
+        with self._lock:
+            if key in self._refreshing:
+                return
+            self._refreshing.add(key)
+
+        def _run() -> None:
+            try:
+                fn()
+            except Exception as exc:
+                LOGGER.debug("Background cache refresh failed for %s: %s", key, exc)
+            finally:
+                with self._lock:
+                    self._refreshing.discard(key)
+
+        threading.Thread(target=_run, name=f"nn-cache-{key}", daemon=True).start()
+
+    def warm_async(self) -> None:
+        def _warm() -> None:
+            try:
+                projects = self._refresh_projects_sync()
+                for proj in projects[:5]:
+                    slug = str(proj.get("slug") or "")
+                    if slug:
+                        self._refresh_queue_sync(slug)
+            except Exception as exc:
+                LOGGER.debug("Startup cache warm failed: %s", exc)
+
+        threading.Thread(target=_warm, name="nn-cache-warm", daemon=True).start()
+
+    def get_projects(self) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        with self._lock:
+            cached = self._projects
+            age = now - self._projects_at
+        if cached is not None:
+            if age >= self._ttl:
+                self._spawn_refresh("__projects__", self._refresh_projects_sync)
+            return [dict(p) for p in cached]
+        return self._refresh_projects_sync()
+
+    def get_queue(
+        self,
+        project: str,
+        *,
+        offset: int = 0,
+        limit: int = 30,
+        include_filtered: bool = False,
+    ) -> dict[str, Any]:
+        if include_filtered:
+            payload = get_ranked_queue(
+                self._store, project, limit=max(offset + limit, 80), include_filtered=True
+            )
+            return _slice_queue_payload(payload, offset=offset, limit=limit)
+        now = time.monotonic()
+        with self._lock:
+            entry = self._queues.get(project)
+        if entry is not None:
+            cached_at, payload = entry
+            if (now - cached_at) >= self._ttl:
+                self._spawn_refresh(f"q:{project}", lambda p=project: self._refresh_queue_sync(p))
+            return _slice_queue_payload(payload, offset=offset, limit=limit)
+        payload = self._refresh_queue_sync(project)
+        return _slice_queue_payload(payload, offset=offset, limit=limit)
+
+    def apply_mutation(self, project: str, payload: dict[str, Any]) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._queues[project] = (now, payload)
+            if self._projects is not None:
+                waiting = int((payload.get("stats") or {}).get("waiting_count", 0))
+                for p in self._projects:
+                    if p.get("slug") == project:
+                        p["waiting_count"] = waiting
+                        break
+
+
 def create_review_server(
     store: StorageAdapter,
     *,
@@ -51,6 +177,8 @@ def create_review_server(
 ) -> ThreadingHTTPServer:
     """Create the HTTP server serving the review queue UI and JSON API."""
     html_page = _load_html_page()
+    cache = _QueueCache(store)
+    cache.warm_async()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
@@ -97,21 +225,25 @@ def create_review_server(
                 self._send_json(HTTPStatus.OK, {"ok": True})
                 return
             if route == "/api/projects":
-                self._send_json(HTTPStatus.OK, {"projects": list_projects_summary(store)})
+                self._send_json(HTTPStatus.OK, {"projects": cache.get_projects()})
                 return
             if route == "/api/queue":
                 project = (qs.get("project") or [""])[0].strip()
-                limit = int((qs.get("limit") or ["80"])[0])
+                offset = int((qs.get("offset") or ["0"])[0])
+                limit = int((qs.get("limit") or ["30"])[0])
                 include_filtered = (qs.get("include_filtered") or ["0"])[0] in ("1", "true")
                 if not project:
-                    projects = list_projects_summary(store)
+                    projects = cache.get_projects()
                     project = projects[0]["slug"] if projects else ""
                 if not project:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "No projects found"})
                     return
                 try:
-                    data = get_ranked_queue(
-                        store, project, limit=limit, include_filtered=include_filtered
+                    data = cache.get_queue(
+                        project,
+                        offset=offset,
+                        limit=limit,
+                        include_filtered=include_filtered,
                     )
                     self._send_json(HTTPStatus.OK, data)
                 except ValueError as exc:
@@ -163,9 +295,12 @@ def create_review_server(
                         review_id=review_id,
                         name=name,
                         restore_stage_status=restore_stage,
-                        limit=limit,
+                        limit=500,
                     )
-                    self._send_json(HTTPStatus.OK, result)
+                    cache.apply_mutation(project, result)
+                    self._send_json(
+                        HTTPStatus.OK, _slice_queue_payload(result, offset=0, limit=limit)
+                    )
                 except ValueError as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
@@ -186,9 +321,10 @@ def create_review_server(
                     action=action,
                     reason_tags=reason_tags if isinstance(reason_tags, list) else [],
                     feedback_note=feedback_note,
-                    limit=limit,
+                    limit=500,
                 )
-                self._send_json(HTTPStatus.OK, result)
+                cache.apply_mutation(project, result)
+                self._send_json(HTTPStatus.OK, _slice_queue_payload(result, offset=0, limit=limit))
             except ValueError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
 
