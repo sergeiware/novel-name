@@ -51,12 +51,13 @@ def generate(
     names = generators or list(profile.generators)
     raw = run_generators(names, brief, profile, limit=limit)
     rules = store.get_taste_rules(proj["id"])
+    excluded_history = store.get_reviewed_names(
+        proj["id"], verdicts=("batch_skipped", "locked")
+    ) | store.get_reviewed_names(proj["id"], verdicts=("rejected",), all_projects=True)
     outcome = prefilter_candidates(
         raw,
         profile,
-        excluded_history=store.get_reviewed_names(
-            proj["id"], verdicts=("rejected", "batch_skipped", "locked")
-        ),
+        excluded_history=excluded_history,
         taste_rules=rules,
         suite_anchors={
             r.pattern_or_text.lower()
@@ -165,6 +166,9 @@ def rank_project(
     tone = (brief.get("frame") or {}).get("tone_profile", "organic_grounded")
     rules = store.get_taste_rules(proj["id"])
     reviews = store.list_reviews(proj["id"])
+    global_rejected = store.get_reviewed_names(
+        proj["id"], verdicts=("rejected",), all_projects=True
+    )
     anchors = [
         r.pattern_or_text.lower()
         for r in rules
@@ -178,6 +182,11 @@ def rank_project(
     excluded_count = 0
     for cand in cands:
         norm = cand["normalized_name"]
+        if not include_disqualified and (
+            cand["stage_status"] in ("disqualified", "reviewed:rejected") or norm in global_rejected
+        ):
+            excluded_count += 1
+            continue
         breakdown = score_candidate_composite(
             norm,
             collisions=collisions.get(norm),
@@ -190,7 +199,9 @@ def rank_project(
             max_syllables=profile.max_syllables,
         )
         if not include_disqualified and (
-            not breakdown.registry_gate_passed or cand["stage_status"] == "disqualified"
+            not breakdown.registry_gate_passed
+            or not breakdown.quality_passed
+            or bool(breakdown.disqualify_reasons)
         ):
             excluded_count += 1
             continue
@@ -262,6 +273,7 @@ def reevaluate_project(
             not breakdown.registry_gate_passed
             or not breakdown.quality_passed
             or "dictation_common_word_collision" in breakdown.disqualify_reasons
+            or "previously_rejected" in breakdown.disqualify_reasons
         )
         if failed_hard:
             new_status = "disqualified"
@@ -326,3 +338,50 @@ def judge(
         model_id=model_id,
         persist=persist,
     )
+
+
+def run_pipeline(
+    store: StorageAdapter,
+    slug: str,
+    *,
+    generate_limit: int = 300,
+    verify_limit: int = 100,
+    dictation_limit: int = 20,
+    judge_limit: int = 25,
+    top: int = 20,
+    generators: list[str] | None = None,
+    frame: dict[str, Any] | None = None,
+    surfaces: list[str] | None = None,
+    run_dictation: bool = True,
+    judge_backend: str | JudgeBackend = "heuristic",
+    judge_model: str | None = None,
+) -> dict[str, Any]:
+    """Run generate -> verify -> re-evaluate -> dictation -> judge -> rank in one call."""
+    stages: dict[str, Any] = {}
+    if generate_limit > 0:
+        stages["generate"] = generate(
+            store, slug, limit=generate_limit, generators=generators, frame=frame
+        )
+    if verify_limit > 0:
+        stages["verify"] = verify(store, slug, limit=verify_limit, surfaces=surfaces)
+    stages["re_evaluate"] = reevaluate_project(store, slug)
+    if run_dictation and dictation_limit > 0:
+        stages["dictation"] = dictation(store, slug, limit=dictation_limit)
+        stages["re_evaluate_post_dictation"] = reevaluate_project(store, slug)
+    if judge_limit > 0:
+        stages["judge"] = judge(
+            store,
+            slug,
+            limit=judge_limit,
+            backend=judge_backend,
+            model_id=judge_model,
+            persist=True,
+        )
+    ranked = rank_project(store, slug, limit=top)
+    return {
+        "project": slug,
+        "profile": ranked["profile"],
+        "required_surfaces": ranked["required_surfaces"],
+        "stages": stages,
+        "candidates": ranked["candidates"],
+    }

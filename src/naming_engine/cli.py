@@ -322,6 +322,79 @@ def cmd_feedback_list(
         typer.echo(f"[{scope}] {entry['recorded_at']}  {entry['verbatim_text']}")
 
 
+@app.command("run")
+def cmd_run(
+    project: str = typer.Option(..., "--project", "-p", help="Project slug."),
+    generate_limit: int = typer.Option(
+        300, "--generate-limit", help="Stage 1 generation budget (0 to skip)."
+    ),
+    verify_limit: int = typer.Option(
+        100, "--verify-limit", help="Stage 3 collision verify budget (0 to skip)."
+    ),
+    dictation_limit: int = typer.Option(
+        20, "--dictation-limit", help="Dictation TTS/ASR check budget (0 to skip)."
+    ),
+    judge_limit: int = typer.Option(
+        25, "--judge-limit", help="Judge evaluation budget (0 to skip)."
+    ),
+    top: int = typer.Option(20, "--top", "-n", help="Top ranked candidates to display."),
+    generators: str | None = typer.Option(
+        None, "--generators", help="Comma-separated generator names."
+    ),
+    surfaces: str | None = typer.Option(
+        None, "--surfaces", help="Comma-separated surfaces to verify."
+    ),
+    frame_file: Path | None = typer.Option(
+        None, "--frame-file", help="YAML/JSON abstract frame file for Stage 1 generation."
+    ),
+    no_dictation: bool = typer.Option(
+        False, "--no-dictation", help="Skip Piper/Whisper dictation verification."
+    ),
+    backend: str = typer.Option(
+        "heuristic", "--backend", help="Judge backend: heuristic, openai, anthropic, gemini."
+    ),
+    model: str | None = typer.Option(None, "--model", help="Optional judge model override."),
+    json_output: bool = typer.Option(False, "--json", help="Print full pipeline result as JSON."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+) -> None:
+    """Push-button end-to-end naming pipeline (generate -> verify -> dictation -> judge -> rank)."""
+    frame = yaml.safe_load(frame_file.read_text(encoding="utf-8")) if frame_file else None
+    gen_list = [g.strip() for g in generators.split(",") if g.strip()] if generators else None
+    surf_list = [s.strip() for s in surfaces.split(",") if s.strip()] if surfaces else None
+    payload = _run(
+        lambda: pipeline.run_pipeline(
+            _storage(db),
+            project,
+            generate_limit=generate_limit,
+            verify_limit=verify_limit,
+            dictation_limit=dictation_limit,
+            judge_limit=judge_limit,
+            top=top,
+            generators=gen_list,
+            frame=frame,
+            surfaces=surf_list,
+            run_dictation=not no_dictation,
+            judge_backend=backend,
+            judge_model=model,
+        )
+    )
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    typer.echo(
+        f"Pipeline complete for {project} ({payload['profile']}): "
+        f"{len(payload['candidates'])} ranked candidate(s)."
+    )
+    if payload["candidates"]:
+        typer.echo(f"{'NAME':<14} {'GATE':<8} {'COMP':>6} {'QUAL':>6} {'DICT':>6} {'FEED':>6}")
+        for c in payload["candidates"]:
+            typer.echo(
+                f"{c['name']:<14} {c['registry_gate']:<8} {c['composite_score']:>6.1f} "
+                f"{c['quality_score']:>6.1f} {c['dictation_score']:>6.1f} "
+                f"{c['feedback_alignment_score']:>6.1f}"
+            )
+
+
 @app.command("check")
 def cmd_check(
     names: list[str] = typer.Argument(..., help="One or more candidate names to validate."),
@@ -365,9 +438,7 @@ def cmd_check(
     typer.echo(f"{'NAME':<14} {'GATE':<6} {'QUAL':>5}  {surf_hdr}  TOP GITHUB")
     for row in payload["results"]:
         gate = "PASS" if row["registry_gate_passed"] else "FAIL"
-        surf_vals = " ".join(
-            f"{row['surfaces'].get(s, '-'):<8}" for s in checked if s != "github"
-        )
+        surf_vals = " ".join(f"{row['surfaces'].get(s, '-'):<8}" for s in checked if s != "github")
         gh = row.get("top_github")
         if gh and gh.get("full_name"):
             gh_str = f"{gh['full_name']} ({gh['stars']}*, {gh['pushed_at']}): {gh['description']}"
