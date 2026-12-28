@@ -86,6 +86,32 @@ def generate(
     }
 
 
+def _round_robin_by_generator(
+    candidates: list[dict[str, Any]], limit: int
+) -> list[dict[str, Any]]:
+    """Round-robin candidates by generator so no single one starves verify."""
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for cand in candidates:
+        key = str(cand.get("generator_name") or "unknown")
+        buckets.setdefault(key, []).append(cand)
+    out: list[dict[str, Any]] = []
+    keys = list(buckets.keys())
+    idx = 0
+    while len(out) < limit and keys:
+        next_keys: list[str] = []
+        for k in keys:
+            bucket = buckets[k]
+            if idx < len(bucket):
+                out.append(bucket[idx])
+                if len(out) >= limit:
+                    break
+                if idx + 1 < len(bucket):
+                    next_keys.append(k)
+        keys = next_keys
+        idx += 1
+    return out
+
+
 def verify(
     store: StorageAdapter,
     slug: str,
@@ -95,9 +121,10 @@ def verify(
     skip_cache: bool = False,
 ) -> dict[str, Any]:
     proj, profile = open_project(store, slug)
-    pending = store.list_candidates(
-        proj["id"], stage_statuses=["filtered", "verification_incomplete"], limit=limit
+    all_pending = store.list_candidates(
+        proj["id"], stage_statuses=["filtered", "verification_incomplete"], limit=None
     )
+    pending = _round_robin_by_generator(all_pending, limit)
     runner = AsyncVerificationRunner(store, profile)
     results = asyncio.run(
         runner.verify_names(

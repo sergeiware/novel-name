@@ -3,15 +3,12 @@ description: Creative coinages and metaphors for open-source backend packages an
 required_surfaces: [pypi, crates]
 max_syllables: 2
 generators:
+  - creative_riffer
   - brand_synth
   - wikidata_miner
-  - creative_riffer
-  - phonosemantic_coiner
-  - phonetic_synth
-  - combinatorial_permuter
   - wikipedia_miner
-  - wiktionary_miner
   - datamuse_expander
+  - wiktionary_miner
   - wordnet_walker
 prefilter:
   min_length: 4
