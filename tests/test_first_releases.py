@@ -38,6 +38,18 @@ def test_binto_accepts_a_registry_and_names_a_duplicate(command, tmp_path, capsy
     assert "duplicate id 'a'" in capsys.readouterr().err
 
 
+def test_gravion_rejects_a_broken_manifest_and_prints_its_schema(
+    command, tmp_path, capsys
+):
+    main = command("gravion")
+    bad = tmp_path / "gravion.module.toml"
+    bad.write_text('name = "x"\n')
+    assert main(["manifest", "validate", str(bad)]) == USAGE_ERROR
+    assert "INVALID" in capsys.readouterr().out
+    assert main(["manifest", "schema"]) == 0
+    assert json.loads(capsys.readouterr().out)["title"] == "Gravion Module Manifest"
+
+
 def test_magist_groups_by_status_and_hides_closed(command, tmp_path, capsys):
     main = command("magist")
     rows = [
