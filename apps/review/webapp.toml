@@ -1,5 +1,5 @@
 id = "novel-name"
-title = "novel-name Review"
+title = "novel-name"
 short_name = "novel-name"
 health = "/healthz"
 dependencies = ["database"]
