@@ -679,7 +679,7 @@ def judge_meaning_comparative(
         lines = [
             "You are a strict comparative product-naming evaluator.",
             "Compare these candidates AGAINST EACH OTHER against the liked and rejected anchors.",
-            "Keep ONLY names that a founder who liked the liked examples could plausibly shortlist.",
+            "Keep ONLY names a founder who liked those examples could plausibly shortlist.",
             "Reject obscure foreign words without an accessible story, awkward phonetics, "
             "unrelated everyday nouns, or weak fits.",
             "For each candidate, give a comparative score 0-100, pass (true if >= 65), and "
