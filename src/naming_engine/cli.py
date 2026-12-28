@@ -440,9 +440,7 @@ def cmd_check(
         return
     checked = payload["surfaces_checked"]
     show_web_brand = "web_brand" in checked
-    surf_hdr = " ".join(
-        f"{s.upper():<9}" for s in checked if s not in ("github", "web_brand")
-    )
+    surf_hdr = " ".join(f"{s.upper():<9}" for s in checked if s not in ("github", "web_brand"))
     req_str = ", ".join(payload["required_surfaces"]) or "none"
     typer.echo(f"Profile: {payload['profile']} (required: {req_str})")
     brand_hdr = "  WEB BRAND" if show_web_brand else ""
@@ -450,9 +448,7 @@ def cmd_check(
     for row in payload["results"]:
         gate = "PASS" if row["registry_gate_passed"] else "FAIL"
         surf_vals = " ".join(
-            f"{row['surfaces'].get(s, '-'):<9}"
-            for s in checked
-            if s not in ("github", "web_brand")
+            f"{row['surfaces'].get(s, '-'):<9}" for s in checked if s not in ("github", "web_brand")
         )
         gh = row.get("top_github")
         if gh and gh.get("full_name"):
@@ -1039,6 +1035,15 @@ def cmd_sweep(
     no_dictation: bool = typer.Option(
         False, "--no-dictation", help="Skip Piper/Whisper dictation verification."
     ),
+    meaning_judge: str = typer.Option(
+        "none", "--meaning-judge", help="Batched model judge backend: none or codex."
+    ),
+    min_embedding_score: float = typer.Option(
+        25.0, "--min-embedding-score", help="Minimum local meaning-fit embedding score (0-100)."
+    ),
+    min_judge_score: float = typer.Option(
+        65.0, "--min-judge-score", help="Minimum batched model judge score (0-100)."
+    ),
     cache_dir: Path | None = typer.Option(
         None, "--cache-dir", help="Override local snapshot cache dir."
     ),
@@ -1046,6 +1051,7 @@ def cmd_sweep(
         False, "--json", help="Print full sweep report and receipts as JSON."
     ),
     db: str | None = typer.Option(None, "--db", help="Database URL."),
+    schema: str | None = typer.Option(None, "--schema", help="Postgres schema name."),
 ) -> None:
     """Resumable industrial sweep over 50k+ words with snapshots, gates, and receipts."""
     words_override = (
@@ -1060,7 +1066,7 @@ def cmd_sweep(
     surf_list = [s.strip() for s in surfaces.split(",") if s.strip()] if surfaces else None
     payload = _run(
         lambda: sweep.run_industrial_sweep(
-            _storage(db),
+            _storage(db, schema=schema),
             project,
             profile_name=profile,
             words_override=words_override,
@@ -1072,6 +1078,9 @@ def cmd_sweep(
             reset_cursor=reset_cursor,
             surfaces=surf_list,
             run_dictation=not no_dictation,
+            min_embedding_score=min_embedding_score,
+            meaning_judge=meaning_judge,
+            min_judge_score=min_judge_score,
             max_length=max_length,
             max_syllables=max_syllables,
             owned_names_file=owned_names_file,
@@ -1095,6 +1104,40 @@ def cmd_sweep(
                 f"{s['name']:<14} {s['composite_score']:>6.1f} {s['quality_score']:>6.1f} "
                 f"{s['dictation_score']:>6.1f}  {surf_summary}"
             )
+
+
+@app.command("judge-meaning")
+def cmd_judge_meaning(
+    project: str = typer.Option(..., "--project", "-p", help="Project slug."),
+    judge: str = typer.Option("codex", "--judge", help="Model judge backend: codex or none."),
+    min_embedding_score: float = typer.Option(
+        20.0, "--min-embedding-score", help="Minimum local embedding score."
+    ),
+    min_judge_score: float = typer.Option(
+        65.0, "--min-judge-score", help="Minimum model judge score (0-100)."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print structured JSON."),
+    db: str | None = typer.Option(None, "--db", help="Database URL."),
+    schema: str | None = typer.Option(None, "--schema", help="Postgres schema name."),
+) -> None:
+    """Run local gates + meaning-fit judge over existing verified candidates."""
+    payload = _run(
+        lambda: sweep.judge_existing_candidates(
+            _storage(db, schema=schema),
+            project,
+            min_embedding_score=min_embedding_score,
+            meaning_judge=judge,
+            min_judge_score=min_judge_score,
+        )
+    )
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    typer.echo(
+        f"Meaning judge for {project}: entered={payload['entered']}, "
+        f"after_local={payload['after_local_gates']}, after_emb={payload['after_embedding']}, "
+        f"passed={payload['passed_count']} ({payload['elapsed_seconds']}s)."
+    )
 
 
 @app.command("verified-survivors")

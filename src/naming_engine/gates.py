@@ -202,11 +202,129 @@ def _seq_edit_distance(a: Sequence[str], b: Sequence[str]) -> int:
     return prev[-1]
 
 
+_BANNED_LEXNAMES: frozenset[str] = frozenset(
+    {
+        "noun.person",
+        "noun.body",
+        "noun.animal",
+        "noun.food",
+        "noun.feeling",
+        "noun.motive",
+    }
+)
+
+_NEGATIVE_DEF_MARKERS = (
+    "prostitut",
+    "brothel",
+    "toilet",
+    "latrine",
+    "vulgar",
+    "slang",
+    "pejorative",
+    "derogatory",
+    "offensive",
+    "swindl",
+    "fraudulent",
+    "cheat or fool",
+    "excrement",
+    "urine",
+    "fecal",
+    "corpse",
+    "disease",
+    "infection",
+    "inflamm",
+    "mange",
+    "narcotic",
+    "marijuana",
+    "cannabis",
+    "parasite",
+    "genital",
+    "female given name",
+    "male given name",
+    "death",
+    "dying",
+    "funeral",
+    "murder",
+    "slaughter",
+    "insult",
+    "rebuke",
+    "censure",
+    "scold",
+    "reprimand",
+    "clergy",
+    "priest",
+    "bishop",
+    "ecclesiastic",
+    "monastery",
+    "parish",
+    "sermon",
+    "liturgy",
+    "theolog",
+    "religious order",
+    "duchy",
+    "suburb",
+    "residential district",
+    "territory ruled",
+    "native or inhabitant",
+    "a native of",
+    "inhabitant of",
+    "citizen of",
+    "language of",
+    "ethnic",
+    "indigenous",
+    "capital of",
+    "city in",
+    "town in",
+    "country in",
+    "province of",
+    "pharmaceut",
+    "selling again",
+    "secondhand",
+    "retail",
+    "hearth",
+    "carpet",
+    "rug ",
+    "anatomical",
+    "loin",
+    "pelvis",
+    "intestine",
+    "part of the body",
+    "organ of the body",
+    "ailment",
+    "syndrome",
+    "when something ends",
+    "cease to exist",
+    "ceasing to exist",
+    "time when something ends",
+)
+
+_SYSTEM_DICT_PATHS: tuple[Path, ...] = (
+    Path("/usr/share/dict/words"),
+    Path("/usr/share/dict/american-english"),
+    Path("/usr/share/dict/linux.words"),
+)
+
+
 @cache
-def _common_word_phone_map() -> dict[tuple[str, ...], str]:
-    """Map CMU phoneme signatures of common spoken English words to the common word."""
+def _system_dict_words() -> frozenset[str]:
+    for path in _SYSTEM_DICT_PATHS:
+        if not path.is_file():
+            continue
+        words: set[str] = set()
+        for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            w = raw.strip()
+            if w and w.islower() and w.isalpha() and w.isascii():
+                words.add(w)
+        if words:
+            return frozenset(words)
+    return frozenset()
+
+
+@cache
+def _common_word_phone_map() -> dict[tuple[str, ...], tuple[str, ...]]:
+    """Map CMU phoneme signatures of common spoken English words to matching common words."""
     cmu = cmu_entries()
-    mapping: dict[tuple[str, ...], str] = {}
+    buckets: dict[tuple[str, ...], list[str]] = {}
     extra_common = frozenset(
         {
             "goat",
@@ -303,17 +421,106 @@ def _common_word_phone_map() -> dict[tuple[str, ...], str]:
             "steak",
         }
     )
-    for w in sorted(COMMON_SPOKEN_WORDS | extra_common):
+    freq = load_cached_frequency() or {}
+    top_common = {w for w, rank in freq.items() if rank <= 15000}
+    for w in sorted(COMMON_SPOKEN_WORDS | extra_common | top_common):
         prons = cmu.get(w)
         if prons:
             for p in prons:
                 sig = _strip_stress(p)
-                mapping.setdefault(sig, w)
-        if len(w) >= 4:
+                lst = buckets.setdefault(sig, [])
+                if w not in lst:
+                    lst.append(w)
+        if w in (COMMON_SPOKEN_WORDS | extra_common) and len(w) >= 4:
             skel = g2p_skeleton(w)
             if len(skel) >= 3:
-                mapping.setdefault(skel, w)
-    return mapping
+                lst = buckets.setdefault(skel, [])
+                if w not in lst:
+                    lst.append(w)
+    return {k: tuple(v) for k, v in buckets.items()}
+
+
+@cache
+def _bad_semantic_category(word: str) -> str | None:
+    """Return a stored reason if WordNet classifies *word* in a bad/wrong semantic category."""
+    wn_en = english()
+    synsets = list(wn_en.synsets(word))
+    if not synsets:
+        return None
+    lexnames: set[str] = set()
+    for syn in synsets:
+        raw_lex = getattr(syn, "lexfile", None)
+        lex = raw_lex() if callable(raw_lex) else (raw_lex or "")
+        if lex:
+            lexnames.add(lex)
+        defn = (syn.definition() or "").lower()
+        if any(marker in defn for marker in _NEGATIVE_DEF_MARKERS):
+            return "bad_meaning_connotation_or_domain"
+    noun_lexes = {lx for lx in lexnames if lx.startswith("noun.")}
+    if noun_lexes and noun_lexes.issubset(_BANNED_LEXNAMES):
+        return f"wrong_semantic_domain:{sorted(noun_lexes)[0]}"
+    return None
+
+
+@cache
+def _has_negative_wordnet_definition(word: str) -> bool:
+    return _bad_semantic_category(word) is not None
+
+
+@cache
+def _wordnet_verbs() -> frozenset[str]:
+    wn_en = english()
+    verbs: set[str] = set()
+    for syn in wn_en.synsets(pos="v"):
+        for lem in syn.lemmas():
+            w = lem.lower()
+            if w.isalpha() and w.isascii():
+                verbs.add(w)
+    return frozenset(verbs)
+
+
+def check_taste_gate(
+    word: str,
+    *,
+    frequency_ranks: dict[str, int] | None = None,
+    domain_allowlist: frozenset[str] = DEFAULT_DOMAIN_ALLOWLIST,
+) -> list[str]:
+    """General taste and morphology rules (negative defs, -oid, agentive -er, trailing vowel)."""
+    if word in domain_allowlist:
+        return []
+    reasons: list[str] = []
+    if word.endswith("oid") and len(word) >= 6:
+        reasons.append("taste_oid_suffix")
+    known_dict = lemmas()
+    ranks = frequency_ranks if frequency_ranks is not None else load_cached_frequency()
+    if (
+        word not in known_dict
+        and len(word) >= 5
+        and word[-1] in "aeiou"
+        and word[:-1] in known_dict
+        and (ranks is None or ranks.get(word[:-1], 999999) <= 20000)
+    ):
+        reasons.append(f"taste_trailing_vowel_on_word:{word[:-1]}")
+    if word in known_dict:
+        bad_cat = _bad_semantic_category(word)
+        if bad_cat is not None:
+            reasons.append(bad_cat)
+    if (
+        word.startswith("re")
+        and len(word) >= 6
+        and word[2:] in known_dict
+        and word in known_dict
+        and ranks is not None
+        and ranks.get(word[2:], 999999) <= 10000
+    ):
+        reasons.append(f"taste_plain_re_prefix:{word[2:]}")
+    if word in known_dict and word.endswith("er") and len(word) >= 5:
+        verbs = _wordnet_verbs()
+        stem = word[:-2]
+        doubled_stem = word[:-3] if len(word) >= 5 and word[-3] == word[-4] else ""
+        if stem in verbs or (doubled_stem and doubled_stem in verbs):
+            reasons.append("taste_agentive_er_noun")
+    return reasons
 
 
 @cache
@@ -365,12 +572,27 @@ def check_frequency_gate(
     max_frequency_rank: int = DEFAULT_MAX_FREQUENCY_RANK,
     domain_allowlist: frozenset[str] = DEFAULT_DOMAIN_ALLOWLIST,
 ) -> list[str]:
-    """Reject archaic or obscure dictionary words unless exempt via domain_allowlist."""
+    """Reject archaic/obscure dictionary words and proper-noun surnames unless domain-exempt."""
     if word in domain_allowlist:
         return []
     known_dict = lemmas()
+    sys_dict = _system_dict_words()
+    cmu = cmu_entries()
     ranks = frequency_ranks if frequency_ranks is not None else load_cached_frequency()
     if word not in known_dict:
+        if (
+            word in cmu
+            and estimate_syllables(word) >= 2
+            and (ranks is None or ranks.get(word, 999999) > 15000)
+        ):
+            return ["proper_noun_or_surname"]
+        if word in sys_dict and len(word) >= 6:
+            if ranks is not None:
+                rank = ranks.get(word)
+                if rank is None or rank > max_frequency_rank:
+                    return [f"obscure_low_frequency_word:rank={rank or 'unranked'}"]
+                return []
+            return ["obscure_not_in_spoken_lexicon"]
         if ranks is not None and word in ranks and ranks[word] > max_frequency_rank:
             return [f"obscure_low_frequency_word:rank={ranks[word]}"]
         return []
@@ -381,7 +603,7 @@ def check_frequency_gate(
         if rank is None or rank > max_frequency_rank:
             return [f"obscure_low_frequency_word:rank={rank or 'unranked'}"]
         return []
-    if word not in cmu_entries():
+    if word not in cmu:
         return ["obscure_not_in_spoken_lexicon"]
     return []
 
@@ -432,8 +654,10 @@ def check_phonetics_gate(
     reasons = [f"phonetics:{flag}" for flag in report.flags]
     common_map = _common_word_phone_map()
     pk = phonetic_key(word)
-    if pk in common_map and common_map[pk] != word:
-        reasons.append(f"phonetics_homophone_common_word:{common_map[pk]}")
+    if pk in common_map:
+        other = next((w for w in common_map[pk] if w != word), None)
+        if other is not None:
+            reasons.append(f"phonetics_homophone_common_word:{other}")
     return reasons, report.overall
 
 
@@ -496,6 +720,13 @@ def evaluate_local_gates(
             word,
             frequency_ranks=frequency_ranks,
             max_frequency_rank=max_frequency_rank,
+            domain_allowlist=domain_allowlist,
+        )
+    )
+    reasons.extend(
+        check_taste_gate(
+            word,
+            frequency_ranks=frequency_ranks,
             domain_allowlist=domain_allowlist,
         )
     )

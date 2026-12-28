@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from naming_engine.corpus import build_industrial_corpus
+from naming_engine.corpus import build_industrial_corpus_with_meanings
 from naming_engine.dictation import DictationResult, check_names, dictation_settings
 from naming_engine.gates import (
     DEFAULT_DOMAIN_ALLOWLIST,
@@ -28,6 +29,14 @@ from naming_engine.index_snapshots import (
     refresh_frequency_snapshot,
     refresh_homebrew_snapshot,
     refresh_pypi_snapshot,
+)
+from naming_engine.meaning_fit import (
+    MeaningFitScore,
+    build_brief_text,
+    codex_batch_judge_callable,
+    judge_meaning_batches,
+    score_meaning_embeddings,
+    wordnet_meaning_text,
 )
 from naming_engine.models import CandidateSeed, Ranking
 from naming_engine.pipeline import open_project
@@ -126,6 +135,7 @@ def build_verified_survivors(
     *,
     limit: int = 50,
     require_dictation: bool = True,
+    require_meaning_fit: bool = False,
     surfaces_override: Sequence[str] | None = None,
     min_length: int = DEFAULT_MIN_LENGTH,
     max_length: int = DEFAULT_MAX_LENGTH,
@@ -233,6 +243,13 @@ def build_verified_survivors(
             continue
 
         eval_row = evaluations.get(cand["id"])
+        eval_rationale = str((eval_row or {}).get("rationale") or "").strip()
+        eval_rubric = (eval_row or {}).get("rubric_scores") or {}
+        meaning_passed = bool(eval_row and eval_rationale and eval_rubric.get("passed", True))
+        if require_meaning_fit and not meaning_passed:
+            rejected_count += 1
+            continue
+
         meta = cand.get("generation_meta") or {}
         receipt = {
             "generator": cand.get("generator_name"),
@@ -241,6 +258,12 @@ def build_verified_survivors(
                     "passed": True,
                     "checked_at": meta.get("local_gate_checked_at") or now_iso,
                     "details": local_eval.details,
+                },
+                "meaning_fit": {
+                    "passed": meaning_passed if eval_row else None,
+                    "score": eval_row["composite_score"] if eval_row else None,
+                    "rationale": eval_rationale or None,
+                    "model": eval_row.get("evaluator_model") if eval_row else None,
                 },
                 "verification": verification_receipt,
                 "dictation": {
@@ -260,6 +283,7 @@ def build_verified_survivors(
                 "dictation_score": breakdown.dictation_score,
                 "feedback_alignment_score": breakdown.feedback_alignment_score,
                 "judge_score": eval_row["composite_score"] if eval_row else None,
+                "rationale": eval_rationale or None,
                 "receipt": receipt,
             }
         )
@@ -288,8 +312,13 @@ def run_industrial_sweep(
     target_survivors: int = 20,
     max_words_per_run: int | None = None,
     reset_cursor: bool = False,
+    include_coined: bool = True,
     surfaces: list[str] | None = None,
     run_dictation: bool = True,
+    min_embedding_score: float = 25.0,
+    meaning_judge: str = "none",
+    min_judge_score: float = 65.0,
+    judge_callable: Callable[[str], str] | None = None,
     min_length: int = DEFAULT_MIN_LENGTH,
     max_length: int = DEFAULT_MAX_LENGTH,
     max_syllables: int | None = None,
@@ -310,10 +339,14 @@ def run_industrial_sweep(
     tone = (brief.get("frame") or {}).get("tone_profile", "organic_grounded")
     eff_max_syl = profile.max_syllables if max_syllables is None else max_syllables
 
+    t_start = time.monotonic()
     index_sync_report: dict[str, Any] | None = None
+    t0 = time.monotonic()
     if sync_indexes:
         index_sync_report = sync_local_indexes(cache_dir=cache_dir, transport=transport)
+    t_index_sync = round(time.monotonic() - t0, 3)
 
+    t0 = time.monotonic()
     snapshots = LocalRegistrySnapshots.load(cache_dir)
     freq_ranks = (
         frequency_ranks_override
@@ -330,7 +363,11 @@ def run_industrial_sweep(
     skipped = store.get_reviewed_names(proj["id"], verdicts=("batch_skipped", "locked"))
     already_in_project = {c["normalized_name"] for c in store.list_candidates(proj["id"])}
 
-    corpus = build_industrial_corpus(words_override=words_override, cache_dir=cache_dir)
+    corpus = build_industrial_corpus_with_meanings(
+        words_override=words_override,
+        cache_dir=cache_dir,
+        include_coined=include_coined,
+    )
     corpus_size = len(corpus)
 
     prev_state = dict(brief.get("sweep_state") or {})
@@ -349,7 +386,7 @@ def run_industrial_sweep(
     while cursor < end_limit and len(local_survivors) < verify_batch_limit:
         chunk_end = min(end_limit, cursor + max(1, batch_size))
         for idx in range(cursor, chunk_end):
-            word = corpus[idx]
+            word, meaning_hint = corpus[idx]
             scanned_this_run += 1
             if word in already_in_project:
                 dropped_by_reason["already_checked"] = (
@@ -393,12 +430,14 @@ def run_industrial_sweep(
                 continue
 
             q_score = float(gate.details.get("quality_score", 0.0))
+            resolved_meaning = meaning_hint or wordnet_meaning_text(word)[:160]
             seed = CandidateSeed(
                 name=word,
                 generator_name=SWEEP_GENERATOR_NAME,
                 generation_meta={
-                    "source": "industrial_sweep",
-                    "method": "industrial_sweep",
+                    "source": "coined" if meaning_hint else "industrial_sweep",
+                    "method": "coined_sweep" if meaning_hint else "industrial_sweep",
+                    "meaning": resolved_meaning,
                     "syllables": gate.details.get("syllables"),
                     "local_gate_checked_at": now_iso,
                     "local_gate_details": gate.details,
@@ -445,19 +484,107 @@ def run_industrial_sweep(
         stage_status="filtered",
         rankings=rankings,
     )
+    t_local_stage = round(time.monotonic() - t0, 3)
 
+    # Stage 1b & 1c: Meaning-fit embedding + optional batched judge BEFORE network/dictation.
+    t0 = time.monotonic()
+    brief_text = build_brief_text(brief)
+    positive_exemplars = list(
+        dict.fromkeys(
+            [
+                *[
+                    str(x).strip().lower()
+                    for x in (brief.get("positive_examples") or [])
+                    if str(x).strip()
+                ],
+                *[
+                    r["normalized_name"]
+                    for r in store.list_reviews(proj["id"])
+                    if r.get("verdict") in ("liked", "locked", "shortlisted")
+                ],
+            ]
+        )
+    )
+    meaning_entered = len(local_survivors)
+    embedding_survivors: list[MeaningFitScore] = []
+    judged_results: list[MeaningFitScore] = []
+    meaning_survivor_names: list[str] = [seed.normalized_name for seed, _ in local_survivors]
+
+    effective_judge = judge_callable
+    if effective_judge is None and meaning_judge == "codex":
+        effective_judge = codex_batch_judge_callable()
+
+    if local_survivors and (brief_text or effective_judge is not None):
+        cand_pairs = [
+            (seed.normalized_name, str(seed.generation_meta.get("meaning") or ""))
+            for seed, _ in local_survivors
+        ]
+        emb_scores = score_meaning_embeddings(
+            cand_pairs,
+            brief_text=brief_text or slug,
+            positive_exemplars=positive_exemplars,
+            min_embedding_score=min_embedding_score,
+        )
+        for item in emb_scores:
+            if item.passed:
+                embedding_survivors.append(item)
+            else:
+                dropped_by_reason["meaning_embedding_below_bar"] = (
+                    dropped_by_reason.get("meaning_embedding_below_bar", 0) + 1
+                )
+                cand = store.get_candidate_by_name(proj["id"], item.name)
+                if cand is not None:
+                    store.update_candidate_status(cand["id"], "disqualified")
+
+        if effective_judge is not None and embedding_survivors:
+            judged_results = judge_meaning_batches(
+                embedding_survivors,
+                brief_text=brief_text or slug,
+                positive_exemplars=positive_exemplars,
+                min_judge_score=min_judge_score,
+                judge_callable=effective_judge,
+            )
+            meaning_survivor_names = []
+            for item in judged_results:
+                cand = store.get_candidate_by_name(proj["id"], item.name)
+                if cand is not None:
+                    store.record_evaluation(
+                        cand["id"],
+                        f"meaning_fit:{meaning_judge if meaning_judge != 'none' else 'custom'}",
+                        item.combined_score,
+                        {
+                            "embedding_score": item.embedding_score,
+                            "judge_score": item.judge_score,
+                            "passed": item.passed,
+                        },
+                        item.rationale or "rejected_by_meaning_judge",
+                    )
+                if item.passed:
+                    meaning_survivor_names.append(item.name)
+                else:
+                    dropped_by_reason["meaning_judge_below_bar"] = (
+                        dropped_by_reason.get("meaning_judge_below_bar", 0) + 1
+                    )
+                    if cand is not None:
+                        store.update_candidate_status(cand["id"], "disqualified")
+        else:
+            meaning_survivor_names = [item.name for item in embedding_survivors]
+    t_meaning_stage = round(time.monotonic() - t0, 3)
+
+    t0 = time.monotonic()
     verified_counts: dict[str, int] = {}
     network_survivor_names: list[str] = []
-    if local_survivors:
+    if meaning_survivor_names:
         runner = AsyncVerificationRunner(
             store,
             profile,
             transport=transport,
             verifiers=verifiers_override,
         )
-        names_to_verify = [seed.normalized_name for seed, _ in local_survivors]
-        ver_results = asyncio.run(runner.verify_names(names_to_verify, surfaces_override=surfaces))
-        for name in names_to_verify:
+        ver_results = asyncio.run(
+            runner.verify_names(meaning_survivor_names, surfaces_override=surfaces)
+        )
+        for name in meaning_survivor_names:
             cand = store.get_candidate_by_name(proj["id"], name)
             if cand is None:
                 continue
@@ -466,7 +593,9 @@ def run_industrial_sweep(
             verified_counts[status] = verified_counts.get(status, 0) + 1
             if status in ("verified_clean", "verified_soft"):
                 network_survivor_names.append(name)
+    t_verify_stage = round(time.monotonic() - t0, 3)
 
+    t0 = time.monotonic()
     dictation_counts: dict[str, int] = {}
     dictation_rejected: dict[str, list[str]] = {}
     if run_dictation and network_survivor_names:
@@ -485,12 +614,15 @@ def run_industrial_sweep(
                 dictation_rejected[d_res.name] = gate_reasons
                 for r in gate_reasons:
                     dropped_by_reason[r] = dropped_by_reason.get(r, 0) + 1
+    t_dictation_stage = round(time.monotonic() - t0, 3)
 
+    t0 = time.monotonic()
     survivor_report = build_verified_survivors(
         store,
         slug,
         limit=target_survivors,
         require_dictation=run_dictation,
+        require_meaning_fit=effective_judge is not None,
         surfaces_override=surfaces,
         min_length=min_length,
         max_length=max_length,
@@ -501,6 +633,8 @@ def run_industrial_sweep(
         max_frequency_rank=max_frequency_rank,
         domain_allowlist=domain_allowlist,
     )
+    t_receipt_stage = round(time.monotonic() - t0, 3)
+    t_total = round(time.monotonic() - t_start, 3)
 
     return {
         "project": slug,
@@ -522,6 +656,176 @@ def run_industrial_sweep(
             "outcomes": dictation_counts,
             "rejected": dictation_rejected,
         },
+        "stage_counts": {
+            "local_gates": {"entered": scanned_this_run, "exited": len(local_survivors)},
+            "meaning_fit": {
+                "entered": meaning_entered,
+                "embedding_exited": len(embedding_survivors)
+                if (brief_text or effective_judge is not None)
+                else meaning_entered,
+                "exited": len(meaning_survivor_names),
+            },
+            "network_verify": {
+                "entered": len(meaning_survivor_names),
+                "exited": len(network_survivor_names),
+            },
+            "dictation": {
+                "entered": len(network_survivor_names) if run_dictation else 0,
+                "exited": (len(network_survivor_names) - len(dictation_rejected))
+                if run_dictation
+                else 0,
+            },
+            "verified_survivors": {"total_returned": len(survivor_report["survivors"])},
+        },
+        "timings_seconds": {
+            "index_sync": t_index_sync,
+            "local_gates": t_local_stage,
+            "meaning_fit": t_meaning_stage,
+            "network_verify": t_verify_stage,
+            "dictation": t_dictation_stage,
+            "receipts": t_receipt_stage,
+            "total": t_total,
+        },
         "dropped_by_reason": dropped_by_reason,
         "survivors": survivor_report["survivors"],
+    }
+
+
+def judge_existing_candidates(
+    store: StorageAdapter,
+    slug: str,
+    *,
+    statuses: Sequence[str] = ("verified_clean", "verified_soft"),
+    apply_local_gates: bool = True,
+    min_embedding_score: float = 20.0,
+    meaning_judge: str = "codex",
+    min_judge_score: float = 65.0,
+    judge_callable: Callable[[str], str] | None = None,
+    cache_dir: Path | None = None,
+    owned_names_file: Path | None = None,
+    extra_positive_examples: Sequence[str] = (),
+    extra_brief_context: str = "",
+) -> dict[str, Any]:
+    """Run local gates + meaning-fit embedding + batched model judge over existing candidates."""
+    t_start = time.monotonic()
+    proj, profile = open_project(store, slug)
+    brief = proj["brief_json"] or {}
+    tone = (brief.get("frame") or {}).get("tone_profile", "organic_grounded")
+    owned = load_owned_names(owned_names_file)
+    freq_ranks = load_cached_frequency(cache_dir)
+    reviewed = store.get_reviewed_names(proj["id"])
+    reviews = store.list_reviews(proj["id"])
+
+    raw_cands = store.list_candidates(proj["id"], stage_statuses=list(statuses))
+    waiting = [c for c in raw_cands if c["normalized_name"] not in reviewed]
+
+    dropped_local: dict[str, str] = {}
+    after_local: list[dict[str, Any]] = []
+    for cand in waiting:
+        norm = cand["normalized_name"]
+        if apply_local_gates:
+            gate = evaluate_local_gates(
+                norm,
+                max_syllables=profile.max_syllables,
+                owned_names=owned,
+                frequency_ranks=freq_ranks,
+                tone_profile=tone,
+            )
+            if not gate.passed:
+                dropped_local[norm] = gate.reasons[0]
+                store.update_candidate_status(cand["id"], "disqualified")
+                continue
+        after_local.append(cand)
+
+    brief_text = " ".join(p for p in (build_brief_text(brief), extra_brief_context.strip()) if p)
+    positive_exemplars = list(
+        dict.fromkeys(
+            [
+                *[str(x).strip().lower() for x in extra_positive_examples if str(x).strip()],
+                *[
+                    str(x).strip().lower()
+                    for x in (brief.get("positive_examples") or [])
+                    if str(x).strip()
+                ],
+                *[
+                    r["normalized_name"]
+                    for r in reviews
+                    if r.get("verdict") in ("liked", "locked", "shortlisted")
+                ],
+            ]
+        )
+    )
+
+    cand_by_name = {c["normalized_name"]: c for c in after_local}
+    pairs = [
+        (
+            c["normalized_name"],
+            str((c.get("generation_meta") or {}).get("meaning") or "")
+            or wordnet_meaning_text(c["normalized_name"])[:160],
+        )
+        for c in after_local
+    ]
+    emb_scores = score_meaning_embeddings(
+        pairs,
+        brief_text=brief_text or slug,
+        positive_exemplars=positive_exemplars,
+        min_embedding_score=min_embedding_score,
+    )
+    emb_passed: list[MeaningFitScore] = []
+    dropped_embedding: list[str] = []
+    for item in emb_scores:
+        if item.passed:
+            emb_passed.append(item)
+        else:
+            dropped_embedding.append(item.name)
+            store.update_candidate_status(cand_by_name[item.name]["id"], "disqualified")
+
+    effective_judge = judge_callable
+    if effective_judge is None and meaning_judge == "codex":
+        effective_judge = codex_batch_judge_callable()
+
+    judged = (
+        judge_meaning_batches(
+            emb_passed,
+            brief_text=brief_text or slug,
+            positive_exemplars=positive_exemplars,
+            min_judge_score=min_judge_score,
+            judge_callable=effective_judge,
+        )
+        if effective_judge is not None
+        else emb_passed
+    )
+    passed_items: list[dict[str, Any]] = []
+    dropped_judge: list[dict[str, Any]] = []
+    for item in judged:
+        cand = cand_by_name[item.name]
+        store.record_evaluation(
+            cand["id"],
+            f"meaning_fit:{meaning_judge}",
+            item.combined_score,
+            {
+                "embedding_score": item.embedding_score,
+                "judge_score": item.judge_score,
+                "passed": item.passed,
+            },
+            item.rationale or "rejected_by_meaning_judge",
+        )
+        if item.passed:
+            passed_items.append(item.as_dict())
+        else:
+            dropped_judge.append(item.as_dict())
+            store.update_candidate_status(cand["id"], "disqualified")
+
+    passed_items.sort(key=lambda r: (-r["combined_score"], r["name"]))
+    return {
+        "project": slug,
+        "entered": len(waiting),
+        "after_local_gates": len(after_local),
+        "after_embedding": len(emb_passed),
+        "passed_count": len(passed_items),
+        "dropped_local_count": len(dropped_local),
+        "dropped_embedding_count": len(dropped_embedding),
+        "dropped_judge_count": len(dropped_judge),
+        "elapsed_seconds": round(time.monotonic() - t_start, 3),
+        "passed": passed_items,
     }

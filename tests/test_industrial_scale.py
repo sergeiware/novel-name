@@ -171,6 +171,64 @@ def test_hard_gates_length_frequency_owned_phonetics_and_dictation(tmp_path: Pat
     assert check_dictation_gate(bad_dict) == ["dictation_common_word_collision:goat"]
     assert check_dictation_gate({"status": "passed", "heard": 6, "total": 6}) == []
 
+    from naming_engine.gates import check_taste_gate
+
+    assert "taste_oid_suffix" in check_taste_gate("fluxoid")
+    assert any(
+        r.startswith("taste_trailing_vowel_on_word:")
+        for r in check_taste_gate("cleara", frequency_ranks={"clear": 500})
+    )
+
+
+def test_meaning_fit_embedding_and_batched_judge_and_coined_corpus() -> None:
+    from naming_engine.corpus import build_coined_candidates
+    from naming_engine.meaning_fit import judge_meaning_batches, score_meaning_embeddings
+
+    coined = build_coined_candidates([("lattice", "ordered structure")], min_length=4, max_length=7)
+    assert coined and all(4 <= len(w) <= 7 and m for w, m in coined)
+
+    scored = score_meaning_embeddings(
+        [
+            ("lattice", "an ordered structural framework"),
+            ("pharma", "pharmaceutical drug industry"),
+        ],
+        brief_text="modular substrate chassis lattice alignment shared state",
+        min_embedding_score=10.0,
+    )
+    by_name = {s.name: s for s in scored}
+    assert by_name["lattice"].embedding_score > by_name["pharma"].embedding_score
+
+    def fake_judge(_prompt: str) -> str:
+        return json.dumps(
+            {
+                "scores": [
+                    {
+                        "name": "lattice",
+                        "score": 88,
+                        "pass": True,
+                        "reason": "Evokes ordered structural substrate and shared alignment.",
+                    },
+                    {
+                        "name": "pharma",
+                        "score": 10,
+                        "pass": False,
+                        "reason": "Unrelated pharmaceutical industry term.",
+                    },
+                ]
+            }
+        )
+
+    judged = judge_meaning_batches(
+        scored,
+        brief_text="modular substrate chassis lattice alignment",
+        min_judge_score=65.0,
+        judge_callable=fake_judge,
+    )
+    j_by_name = {s.name: s for s in judged}
+    assert j_by_name["lattice"].passed is True
+    assert j_by_name["lattice"].rationale
+    assert j_by_name["pharma"].passed is False
+
 
 class _FakeVerifier:
     def __init__(self, surface: str, taken: set[str]) -> None:
@@ -300,6 +358,8 @@ def test_resumable_sweep_rejections_dictation_and_receipts(tmp_path: Path) -> No
     assert first["cursor"]["start"] == 0
     assert first["cursor"]["end"] == 9
     assert first["cursor"]["completed"] is False
+    assert first["stage_counts"]["local_gates"]["entered"] == 9
+    assert "total" in first["timings_seconds"]
     # Snapshot-taken and locally gated words never hit network verifiers.
     assert "takenpkg" not in verifiers["github"].called_with
     assert "takencrate" not in verifiers["github"].called_with
