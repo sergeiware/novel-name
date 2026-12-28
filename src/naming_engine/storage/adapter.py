@@ -45,6 +45,7 @@ from naming_engine.storage.schema import (
     lexical_corpus,
     metadata,
     projects,
+    stage_checkpoints,
     taste_rules,
 )
 
@@ -1017,3 +1018,167 @@ class StorageAdapter:
             "by_language": by_language,
             "by_field": by_field,
         }
+
+    def upsert_stage_checkpoints(
+        self,
+        rows: list[dict[str, Any]],
+        *,
+        chunk_size: int = 500,
+    ) -> int:
+        if not rows:
+            return 0
+        now = _utc_now()
+        deduped: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for item in rows:
+            cand = str(item.get("candidate_name") or "").strip().lower()
+            proj_id = str(item.get("project_id") or "")
+            stage = str(item.get("stage_name") or "").strip().lower()
+            if not cand or not stage:
+                continue
+            deduped[(cand, proj_id, stage)] = {
+                "candidate_name": cand,
+                "project_id": proj_id,
+                "stage_name": stage,
+                "stage_version": str(item.get("stage_version") or "v1"),
+                "status": str(item.get("status") or "passed"),
+                "payload_json": dict(item.get("payload_json") or {}),
+                "computed_at": item.get("computed_at") or now,
+                "expires_at": item.get("expires_at"),
+                "invalidated_at": item.get("invalidated_at"),
+                "invalidation_reason": str(item.get("invalidation_reason") or ""),
+            }
+        clean_rows = list(deduped.values())
+        if not clean_rows:
+            return 0
+
+        if self.dialect == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert as dialect_insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert as dialect_insert
+
+        with self.engine.begin() as conn:
+            for offset in range(0, len(clean_rows), chunk_size):
+                batch = clean_rows[offset : offset + chunk_size]
+                stmt = dialect_insert(stage_checkpoints).values(batch)
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["candidate_name", "project_id", "stage_name"],
+                    set_={
+                        "stage_version": stmt.excluded.stage_version,
+                        "status": stmt.excluded.status,
+                        "payload_json": stmt.excluded.payload_json,
+                        "computed_at": stmt.excluded.computed_at,
+                        "expires_at": stmt.excluded.expires_at,
+                        "invalidated_at": stmt.excluded.invalidated_at,
+                        "invalidation_reason": stmt.excluded.invalidation_reason,
+                    },
+                )
+                conn.execute(stmt)
+        return len(clean_rows)
+
+    def get_stage_checkpoints(
+        self,
+        candidate_names: list[str],
+        *,
+        stage_names: list[str] | None = None,
+        project_id: str = "",
+    ) -> dict[tuple[str, str], dict[str, Any]]:
+        if not candidate_names:
+            return {}
+        scopes = ["", project_id] if project_id else [""]
+        found: dict[tuple[str, str], dict[str, Any]] = {}
+        with self.engine.connect() as conn:
+            for offset in range(0, len(candidate_names), 400):
+                batch = candidate_names[offset : offset + 400]
+                stmt = select(stage_checkpoints).where(
+                    and_(
+                        stage_checkpoints.c.candidate_name.in_(batch),
+                        stage_checkpoints.c.project_id.in_(scopes),
+                    )
+                )
+                if stage_names:
+                    stmt = stmt.where(stage_checkpoints.c.stage_name.in_(stage_names))
+                for row in conn.execute(stmt).mappings().all():
+                    key = (str(row["candidate_name"]), str(row["stage_name"]))
+                    # Project-specific row wins over global if both exist.
+                    if key not in found or row["project_id"] == project_id:
+                        found[key] = dict(row)
+        return found
+
+    def invalidate_stage_checkpoints(
+        self,
+        stage_name: str,
+        *,
+        project_id: str | None = None,
+        candidate_names: list[str] | None = None,
+        reason: str = "",
+    ) -> int:
+        now = _utc_now()
+        conds = [stage_checkpoints.c.stage_name == stage_name]
+        if project_id is not None:
+            conds.append(stage_checkpoints.c.project_id == project_id)
+        if candidate_names:
+            conds.append(stage_checkpoints.c.candidate_name.in_(candidate_names))
+        with self.engine.begin() as conn:
+            res = conn.execute(
+                update(stage_checkpoints)
+                .where(and_(*conds))
+                .values(
+                    status="stale",
+                    invalidated_at=now,
+                    invalidation_reason=reason,
+                )
+            )
+            return int(res.rowcount or 0)
+
+    def stage_checkpoints_summary(
+        self,
+        expected_versions: dict[str, str],
+        *,
+        project_id: str | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        now = _utc_now()
+        stmt = select(stage_checkpoints)
+        if project_id is not None:
+            stmt = stmt.where(stage_checkpoints.c.project_id.in_(["", project_id]))
+        summary: dict[str, dict[str, Any]] = {
+            stage: {
+                "current_version": ver,
+                "total": 0,
+                "valid": 0,
+                "stale": 0,
+                "version_mismatch": 0,
+                "expired": 0,
+                "failed": 0,
+            }
+            for stage, ver in expected_versions.items()
+        }
+        with self.engine.connect() as conn:
+            for row in conn.execute(stmt).mappings().all():
+                stage = str(row["stage_name"])
+                bucket = summary.setdefault(
+                    stage,
+                    {
+                        "current_version": expected_versions.get(stage, "v1"),
+                        "total": 0,
+                        "valid": 0,
+                        "stale": 0,
+                        "version_mismatch": 0,
+                        "expired": 0,
+                        "failed": 0,
+                    },
+                )
+                bucket["total"] += 1
+                status = str(row["status"])
+                expected = expected_versions.get(stage)
+                exp = row["expires_at"]
+                if status == "stale" or row["invalidated_at"] is not None:
+                    bucket["stale"] += 1
+                elif expected is not None and str(row["stage_version"]) != expected:
+                    bucket["version_mismatch"] += 1
+                elif exp is not None and _as_utc(exp) <= now:
+                    bucket["expired"] += 1
+                else:
+                    bucket["valid"] += 1
+                    if status in ("failed", "error"):
+                        bucket["failed"] += 1
+        return summary
