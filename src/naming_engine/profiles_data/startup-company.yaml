@@ -34,12 +34,16 @@ verification:
     domain_ai: 14
     domain_io: 14
     github: 7
+    web_brand: 7
   tiers:
     - name: primary_domains
       surfaces: ["domain_com"]
       fail_statuses: ["taken"]
     - name: secondary_surfaces
       surfaces: ["domain_ai", "domain_io", "github"]
+      fail_statuses: ["taken"]
+    - name: tier3_web_brand
+      surfaces: ["web_brand"]
       fail_statuses: ["taken"]
 
 ranking:

@@ -27,7 +27,11 @@ verification:
   github_soft_min_stars: 50
   ttl_days:
     github: 14
+    web_brand: 7
   tiers:
     - name: ecosystem_check
       surfaces: ["github"]
+      fail_statuses: ["taken"]
+    - name: tier3_web_brand
+      surfaces: ["web_brand"]
       fail_statuses: ["taken"]

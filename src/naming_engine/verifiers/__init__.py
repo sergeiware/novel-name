@@ -107,6 +107,7 @@ def list_verifiers() -> dict[str, VerifierAdapter]:
     from naming_engine.verifiers.pypi import PypiVerifier
     from naming_engine.verifiers.rdap_dns import RdapDnsVerifier
     from naming_engine.verifiers.steam import SteamVerifier
+    from naming_engine.verifiers.web_brand import WebBrandVerifier
 
     registry: dict[str, VerifierAdapter] = {
         "crates": CratesVerifier(),
@@ -114,6 +115,7 @@ def list_verifiers() -> dict[str, VerifierAdapter]:
         "npm": NpmVerifier(),
         "homebrew": HomebrewVerifier(),
         "github": GitHubVerifier(),
+        "web_brand": WebBrandVerifier(),
         "steam": SteamVerifier(),
         "itch": ItchVerifier(),
         "domain_com": RdapDnsVerifier("com"),
