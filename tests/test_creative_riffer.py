@@ -174,12 +174,12 @@ class DemoTranscriber:
             "onno": "no",
             "vorlan": "Zentavo",
             "splitto": "Zenta Vo",
-            "varlan": "Zentavo" if model == "base.en" else "Zentiva",
+            "varlan": "Zentavo" if model == "medium.en" else "Zentiva",
             "farlan": "Zentavo" if text.startswith(("Open", "I", "Can")) else "farlan",
-            "darlan": "Zentavo" if text.startswith("Open") and model == "base.en" else "darlan",
+            "darlan": "Zentavo" if text.startswith("Open") and model == "medium.en" else "darlan",
             "arlano": "Zentavo"
             if text.startswith(("Open", "I", "Can"))
-            or (text.startswith("Move") and model == "base.en")
+            or (text.startswith("Move") and model == "medium.en")
             else "arlano",
         }.items():
             text = text.replace(candidate, replacement)
