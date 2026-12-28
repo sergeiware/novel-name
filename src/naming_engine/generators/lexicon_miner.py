@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import random
+import re
 from collections.abc import Iterator
 from typing import Any
 
@@ -36,8 +37,57 @@ PREFERRED_LEXNAMES: tuple[str, ...] = (
     "noun.substance",
     "noun.time",
     "noun.plant",
-    "noun.act",
 )
+
+# Suffixes that produce gerunds, abstract qualities, or adjective-like nouns in WordNet.
+BANNED_NOUN_SUFFIXES: tuple[str, ...] = (
+    "ing",
+    "ness",
+    "hood",
+    "ish",
+    "ous",
+    "ment",
+    "less",
+    "ful",
+    "ship",
+    "ism",
+    "ist",
+)
+
+# Definition terms that signal medical, vulgar, slang, drug, or political baggage.
+BANNED_DEF_TERMS: tuple[str, ...] = (
+    "disease",
+    "infection",
+    "inflamm",
+    "marijuana",
+    "cannabis",
+    "kissing",
+    "trade name",
+    "trademark",
+    "guerrilla",
+    "genital",
+    "vulgar",
+    "slang",
+    "parasite",
+    "excrement",
+    "urine",
+    "fecal",
+    "corpse",
+    "tumor",
+    "ulcer",
+    "lesion",
+    "skin",
+    "ethnic",
+    "indigenous",
+    "drug",
+    "narcotic",
+    "alcohol",
+    "pejorative",
+    "derogatory",
+    "offensive",
+)
+
+_TOKEN_RE = re.compile(r"[a-z]{3,}")
 
 
 def _cmu_syllables(phones: list[str]) -> int:
@@ -49,7 +99,7 @@ def _phone_signature(phones: list[str]) -> tuple[str, ...]:
 
 
 def _build_homophone_set(cmu: dict[str, list[list[str]]]) -> frozenset[str]:
-    """Identify words that share an exact pronunciation with another shorter/common CMU entry."""
+    """Identify words that share an exact pronunciation with another CMU entry."""
     sig_to_words: dict[tuple[str, ...], list[str]] = {}
     for word, pron_list in cmu.items():
         if not word.isalpha() or not word.isascii():
@@ -64,11 +114,27 @@ def _build_homophone_set(cmu: dict[str, list[list[str]]]) -> frozenset[str]:
     return frozenset(homophones)
 
 
+def _brief_keywords(brief: dict[str, Any]) -> frozenset[str]:
+    parts: list[str] = []
+    for seed in brief.get("seeds") or []:
+        parts.append(str(seed).lower())
+    frame = brief.get("frame") or {}
+    if isinstance(frame, dict):
+        parts.append(str(frame.get("mechanism") or "").lower())
+        for r in frame.get("roots") or []:
+            parts.append(str(r).lower())
+    tokens = set()
+    for chunk in parts:
+        tokens.update(_TOKEN_RE.findall(chunk))
+    return frozenset(tokens)
+
+
 class LexiconMiner:
     """Mines crisp 1-2 syllable, homophone-free real English nouns across WordNet domains.
 
-    When a fresh local PyPI /simple/ snapshot is present on disk, pre-filters O(1) locally
-    so 100% of yielded candidates are already PyPI-free before Stage 3 verification runs.
+    Filters out capitalized proper nouns / trade names, -ing gerunds, -ness/-hood abstractions,
+    and medical/slang/vulgar definitions. Pre-filters O(1) against the local PyPI /simple/
+    snapshot when present, and boosts definitions aligned with the project brief.
     """
 
     name = "lexicon_miner"
@@ -84,6 +150,7 @@ class LexiconMiner:
         cmu = cmu_entries()
         homophones = _build_homophone_set(cmu)
         pypi_taken = load_cached_pypi_index()
+        keywords = _brief_keywords(brief)
         min_len = max(4, int(profile.prefilter.get("min_length", 4)))
         max_len = min(8, int(profile.prefilter.get("max_length", 8)))
         max_syl = min(2, int(profile.max_syllables))
@@ -97,17 +164,23 @@ class LexiconMiner:
             lexname = raw_lex() if callable(raw_lex) else (raw_lex or "noun.other")
             if lexname not in PREFERRED_LEXNAMES:
                 continue
-            definition = (synset.definition() or "")[:120]
+            definition = synset.definition() or ""
+            def_lower = definition.lower()
+            if any(term in def_lower for term in BANNED_DEF_TERMS):
+                continue
+            def_tokens = set(_TOKEN_RE.findall(def_lower))
+            overlap = len(def_tokens & keywords) if keywords else 0
+
             for lemma in synset.lemmas():
-                word = lemma.lower()
-                if (
-                    word in seen
-                    or not word.isalpha()
-                    or not word.isascii()
-                    or not (min_len <= len(word) <= max_len)
-                ):
+                # Reject capitalized WordNet lemmas (proper nouns, cities, drug trade names).
+                if not lemma.islower() or not lemma.isalpha() or not lemma.isascii():
+                    continue
+                word = lemma
+                if word in seen or not (min_len <= len(word) <= max_len):
                     continue
                 seen.add(word)
+                if word.endswith(BANNED_NOUN_SUFFIXES):
+                    continue
                 if pypi_taken is not None and normalize_pep503(word) in pypi_taken:
                     continue
                 prons = cmu.get(word)
@@ -125,15 +198,15 @@ class LexiconMiner:
                 ):
                     continue
                 q = score_candidate_quality(word)
-                if not q.passed or q.overall < 0.85:
+                if not q.passed or q.overall < 0.88:
                     continue
-                buckets.setdefault(lexname, []).append((q.overall, word, definition))
+                rank_score = q.overall + min(0.25, 0.08 * overlap)
+                buckets.setdefault(lexname, []).append((rank_score, word, definition[:120]))
 
         seed_str = str(brief.get("frame") or brief.get("seeds") or "default")
         rng = random.Random(int(hashlib.sha256(seed_str.encode("utf-8")).hexdigest()[:8], 16))
         for items in buckets.values():
             items.sort(key=lambda t: (-round(t[0], 2), t[1]))
-            # Lightly shuffle within the top tier so repeated runs explore fresh space.
             top_slice = items[: max(60, budget)]
             rng.shuffle(top_slice)
             items[: len(top_slice)] = top_slice

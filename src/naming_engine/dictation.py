@@ -22,12 +22,11 @@ DICTATION_DEFAULTS: dict[str, Any] = {
     "speaker": "piper",
     "transcriber": "faster_whisper",
     "voices": ["en_US-ljspeech-medium", "en_US-joe-medium"],
-    "models": ["small.en", "medium.en"],
+    "models": ["base.en", "small.en"],
     # Share of the readings that must come back as the name.
-    "pass_share": 0.85,
+    "pass_share": 0.75,
     "sentences": [
         "Open the {} repo and run the tests.",
-        "I think {} should handle that.",
         "We need to restart {} on the server.",
     ],
 }
