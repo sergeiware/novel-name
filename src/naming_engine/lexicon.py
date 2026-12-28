@@ -28,16 +28,17 @@ class WordNetUnavailableError(RuntimeError):
 
 @lru_cache(maxsize=1)
 def english() -> wn.Wordnet:
-    installed = {lex.specifier() for lex in wn.lexicons()}
-    if DEFAULT_LEXICON not in installed:
-        try:
-            wn.download(DEFAULT_LEXICON)
-        except Exception as exc:
-            raise WordNetUnavailableError(
-                f"WordNet data {DEFAULT_LEXICON} is missing and could not be downloaded. "
-                f"Run: python -m wn download {DEFAULT_LEXICON}"
-            ) from exc
-    return wn.Wordnet(DEFAULT_LEXICON)
+    with _WN_LOCK:
+        installed = {lex.specifier() for lex in wn.lexicons()}
+        if DEFAULT_LEXICON not in installed:
+            try:
+                wn.download(DEFAULT_LEXICON)
+            except Exception as exc:
+                raise WordNetUnavailableError(
+                    f"WordNet data {DEFAULT_LEXICON} is missing and could not be downloaded. "
+                    f"Run: python -m wn download {DEFAULT_LEXICON}"
+                ) from exc
+        return wn.Wordnet(DEFAULT_LEXICON)
 
 
 @lru_cache(maxsize=1)
@@ -74,27 +75,28 @@ def is_inflected(word: str) -> bool:
     Morphy alone reads "bed" as the past tense of "be". A word with its own entry therefore
     counts as inflected only when WordNet ties that entry to the base form.
     """
-    bases = {
-        (pos, base) for pos, found in _morphy()(word).items() for base in found if base != word
-    }
-    if not bases:
-        return False
-    own = [w for w in english().words(word) if w.lemma() == word]
-    if not own or any(pos == "n" for pos, _ in bases):
-        return True
-    own_pos = {w.pos for w in own}
-    verbs = {base for pos, base in bases if pos == "v"}
-    if not verbs or "v" in own_pos:
-        return False
-    if own_pos & {"a", "s"}:
-        return True
-    derived = {
-        target.word().lemma()
-        for entry in own
-        for sense in entry.senses()
-        for target in sense.get_related("derivation")
-    }
-    return bool(verbs & derived)
+    with _WN_LOCK:
+        bases = {
+            (pos, base) for pos, found in _morphy()(word).items() for base in found if base != word
+        }
+        if not bases:
+            return False
+        own = [w for w in english().words(word) if w.lemma() == word]
+        if not own or any(pos == "n" for pos, _ in bases):
+            return True
+        own_pos = {w.pos for w in own}
+        verbs = {base for pos, base in bases if pos == "v"}
+        if not verbs or "v" in own_pos:
+            return False
+        if own_pos & {"a", "s"}:
+            return True
+        derived = {
+            target.word().lemma()
+            for entry in own
+            for sense in entry.senses()
+            for target in sense.get_related("derivation")
+        }
+        return bool(verbs & derived)
 
 
 def _phones(word: str) -> list[list[str]]:
