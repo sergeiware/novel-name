@@ -98,10 +98,10 @@ async def test_rate_limit_and_5xx_backoff_records_error_without_aborting_batch(
 
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
-        if url.endswith("/flaky/json"):
+        if url.endswith("/simple/flaky/"):
             attempts["flaky"] += 1
             return httpx.Response(503, text="service unavailable")
-        if url.endswith("/good/json"):
+        if url.endswith("/simple/good/"):
             return httpx.Response(404)
         return httpx.Response(404)
 
@@ -117,3 +117,24 @@ async def test_rate_limit_and_5xx_backoff_records_error_without_aborting_batch(
     assert ("flaky", "pypi") not in cached
     assert ("good", "pypi") in cached
     assert json.dumps(res["good"]["pypi"].evidence)
+
+
+@pytest.mark.asyncio
+async def test_pypi_simple_endpoint_catches_empty_reserved_projects() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/simple/emptyproj/"):
+            return httpx.Response(200, json={"name": "emptyproj", "files": []})
+        if url.endswith("/simple/freeproj/"):
+            return httpx.Response(404)
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        results = await get_verifier("pypi").check_batch(
+            ["emptyproj", "freeproj"], client, {"retry_base_delay": 0}
+        )
+
+    by_name = {r.normalized_name: r for r in results}
+    assert by_name["emptyproj"].status == "taken"
+    assert by_name["emptyproj"].evidence.get("empty_project") is True
+    assert by_name["freeproj"].status == "available"
