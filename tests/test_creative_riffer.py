@@ -102,13 +102,13 @@ def test_registered_generator_uses_seed_fallback_and_diverse_default_lexicon() -
 def test_oss_creative_profile_uses_existing_filters_and_verification_tiers() -> None:
     profile = load_profile("oss-creative")
     assert profile.generators == [
+        "lexicon_miner",
         "creative_riffer",
-        "brand_synth",
-        "wikidata_miner",
-        "wikipedia_miner",
-        "datamuse_expander",
-        "wiktionary_miner",
         "wordnet_walker",
+        "datamuse_expander",
+        "wikipedia_miner",
+        "wiktionary_miner",
+        "wikidata_miner",
     ]
     assert profile.prefilter == {
         "min_length": 4,
@@ -128,6 +128,7 @@ def test_oss_creative_profile_uses_existing_filters_and_verification_tiers() -> 
     assert {tier["name"]: tier["surfaces"] for tier in profile.verification["tiers"]} == {
         "tier1_fast": ["homebrew", "crates", "pypi"],
         "tier2_search": ["github"],
+        "tier3_web_brand": ["web_brand"],
     }
     assert profile.verification["github_taken_min_stars"] == 50
     assert profile.verification["github_soft_min_stars"] == 5
@@ -173,11 +174,11 @@ class DemoTranscriber:
             "onno": "no",
             "vorlan": "Zentavo",
             "splitto": "Zenta Vo",
-            "varlan": "Zentavo" if model == "medium.en" else "Zentiva",
+            "varlan": "Zentavo" if model == "small.en" else "Zentiva",
             "farlan": "Zentavo" if text.startswith(("Open", "I")) else "farlan",
-            "darlam": "Zentavo" if model == "medium.en" else "darlan",
+            "darlam": "Zentavo" if model == "small.en" else "darlan",
             "arlano": "Zentavo"
-            if text.startswith(("Open", "I")) or (text.startswith("We") and model == "medium.en")
+            if text.startswith(("Open", "I")) or (text.startswith("We") and model == "small.en")
             else "arlano",
         }.items():
             text = text.replace(candidate, replacement)

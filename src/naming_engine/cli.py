@@ -404,7 +404,7 @@ def cmd_check(
     surfaces: str | None = typer.Option(
         None,
         "--surfaces",
-        help="Comma-separated surfaces to check (e.g. pypi,crates,npm,github,homebrew).",
+        help="Comma-separated surfaces to check (e.g. pypi,crates,npm,github,homebrew,web_brand).",
     ),
     suite: str | None = typer.Option(
         None,
@@ -432,13 +432,21 @@ def cmd_check(
         typer.echo(json.dumps(payload, indent=2))
         return
     checked = payload["surfaces_checked"]
-    surf_hdr = " ".join(f"{s.upper():<8}" for s in checked if s != "github")
+    show_web_brand = "web_brand" in checked
+    surf_hdr = " ".join(
+        f"{s.upper():<9}" for s in checked if s not in ("github", "web_brand")
+    )
     req_str = ", ".join(payload["required_surfaces"]) or "none"
     typer.echo(f"Profile: {payload['profile']} (required: {req_str})")
-    typer.echo(f"{'NAME':<14} {'GATE':<6} {'QUAL':>5}  {surf_hdr}  TOP GITHUB")
+    brand_hdr = "  WEB BRAND" if show_web_brand else ""
+    typer.echo(f"{'NAME':<14} {'GATE':<6} {'QUAL':>5}  {surf_hdr}  TOP GITHUB{brand_hdr}")
     for row in payload["results"]:
         gate = "PASS" if row["registry_gate_passed"] else "FAIL"
-        surf_vals = " ".join(f"{row['surfaces'].get(s, '-'):<8}" for s in checked if s != "github")
+        surf_vals = " ".join(
+            f"{row['surfaces'].get(s, '-'):<9}"
+            for s in checked
+            if s not in ("github", "web_brand")
+        )
         gh = row.get("top_github")
         if gh and gh.get("full_name"):
             gh_str = f"{gh['full_name']} ({gh['stars']}*, {gh['pushed_at']}): {gh['description']}"
@@ -446,8 +454,18 @@ def cmd_check(
             gh_str = "clear (0*)"
         else:
             gh_str = "-"
+        brand_col = ""
+        if show_web_brand:
+            wb = row.get("top_web_brand")
+            wb_status = row["surfaces"].get("web_brand", "-")
+            if wb and wb.get("title"):
+                wb_str = f"{wb_status} [{wb['source']}] {wb['title']}: {wb['detail']}"
+            else:
+                wb_str = wb_status
+            brand_col = f"  |  {wb_str[:70]}"
         typer.echo(
-            f"{row['name']:<14} {gate:<6} {row['quality_score']:>5.2f}  {surf_vals}  {gh_str[:90]}"
+            f"{row['name']:<14} {gate:<6} {row['quality_score']:>5.2f}  "
+            f"{surf_vals}  {gh_str[:90]}{brand_col}"
         )
 
 

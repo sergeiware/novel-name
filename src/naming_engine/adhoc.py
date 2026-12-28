@@ -13,7 +13,7 @@ from naming_engine.dictation import dictation_settings
 from naming_engine.models import CollisionResult
 from naming_engine.profiles import load_profile
 from naming_engine.quality import assess_quality, quality_lexicon
-from naming_engine.ranking import evaluate_registry_gate
+from naming_engine.ranking import BLOCKING_COLLISION_STATUSES, evaluate_registry_gate
 from naming_engine.verifiers import DEFAULT_USER_AGENT, VerifierAdapter, get_verifier
 
 
@@ -31,7 +31,14 @@ def _resolve_surfaces(
         return list(dict.fromkeys(cleaned))
     ordered: list[str] = []
     for surf in [*profile_required, "github", *profile_surfaces]:
-        if surf not in ordered and surf in {"pypi", "crates", "npm", "github", "homebrew"}:
+        if surf not in ordered and surf in {
+            "pypi",
+            "crates",
+            "npm",
+            "github",
+            "homebrew",
+            "web_brand",
+        }:
             ordered.append(surf)
     return ordered or ["pypi", "crates", "github"]
 
@@ -56,6 +63,34 @@ def _extract_top_github(collision: CollisionResult | None) -> dict[str, Any] | N
         "stars": int(top.get("stars") or 0),
         "pushed_at": str(top.get("pushed_at") or ""),
         "description": str(top.get("description") or ""),
+    }
+
+
+def _extract_top_web_brand(collision: CollisionResult | None) -> dict[str, Any] | None:
+    if collision is None:
+        return None
+    evidence = collision.evidence or {}
+    top = evidence.get("top_hit")
+    checked_sources = list(evidence.get("checked_sources") or [])
+    checked_at = str(evidence.get("checked_at") or "")
+    if not isinstance(top, dict):
+        return {
+            "grade": str(evidence.get("grade") or "clear"),
+            "source": None,
+            "title": None,
+            "url": None,
+            "detail": "",
+            "checked_sources": checked_sources,
+            "checked_at": checked_at,
+        }
+    return {
+        "grade": str(evidence.get("grade") or ""),
+        "source": top.get("source"),
+        "title": top.get("title"),
+        "url": top.get("url"),
+        "detail": str(top.get("detail") or ""),
+        "checked_sources": checked_sources,
+        "checked_at": checked_at,
     }
 
 
@@ -146,6 +181,13 @@ def check_names_adhoc(
         surf_map = collisions_by_name.get(norm, {})
         status_map = {surf: res.status for surf, res in surf_map.items()}
         gate = evaluate_registry_gate(surf_map, required_surfaces=required_checked)
+        disqualify_reasons = list(gate.disqualify_reasons)
+        web_brand_res = surf_map.get("web_brand")
+        if web_brand_res is not None and web_brand_res.status in BLOCKING_COLLISION_STATUSES:
+            disqualify_reasons.append("brand_collision:web_brand")
+        gate_passed = gate.passed and not any(
+            r.startswith("brand_collision:") for r in disqualify_reasons
+        )
         q_report = assess_quality(
             norm,
             suite_anchors=suite_anchors or (),
@@ -155,13 +197,14 @@ def check_names_adhoc(
         row: dict[str, Any] = {
             "name": raw,
             "normalized_name": norm,
-            "registry_gate_passed": gate.passed,
-            "disqualify_reasons": list(gate.disqualify_reasons),
+            "registry_gate_passed": gate_passed,
+            "disqualify_reasons": disqualify_reasons,
             "quality_passed": q_report.pass_gate,
             "quality_score": round(q_report.overall, 3),
             "quality_flags": list(q_report.flags),
             "surfaces": status_map,
             "top_github": _extract_top_github(surf_map.get("github")),
+            "top_web_brand": _extract_top_web_brand(web_brand_res),
         }
         if include_dictation:
             row["dictation"] = dictation_by_name.get(norm)
