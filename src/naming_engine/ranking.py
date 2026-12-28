@@ -24,9 +24,7 @@ RANKING_DEFAULTS: dict[str, Any] = {
     "include_seeds": False,
 }
 
-BLOCKING_COLLISION_STATUSES: frozenset[str] = frozenset(
-    {"taken", "active_collision", "blocked"}
-)
+BLOCKING_COLLISION_STATUSES: frozenset[str] = frozenset({"taken", "active_collision", "blocked"})
 
 COMPOSITE_WEIGHTS: dict[str, float] = {
     "quality": 0.45,
@@ -235,8 +233,10 @@ def score_candidate_composite(
     notes = [dictation_note, *feedback_notes]
     if dictation_hard_fail:
         disqualify_reasons.append("dictation_common_word_collision")
+    if "previously_rejected" in feedback_notes:
+        disqualify_reasons.append("previously_rejected")
 
-    if not gate.passed or dictation_hard_fail:
+    if not gate.passed or dictation_hard_fail or "previously_rejected" in feedback_notes:
         composite = 0.0
     else:
         total_w = sum(active_weights.values()) or 1.0

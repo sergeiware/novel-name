@@ -9,7 +9,13 @@ from dataclasses import dataclass
 from functools import cache
 
 from naming_engine.generators.phonetic_synth import syllable_count
-from naming_engine.lexicon import cmu_entries, lemmas
+from naming_engine.lexicon import (
+    cmu_entries,
+    is_inflected,
+    is_pure_adjective,
+    is_pure_verb,
+    lemmas,
+)
 
 VOWELS = "aeiouy"
 CONSONANT_RUN_RE = re.compile(r"[bcdfghjklmnpqrstvwxz]+")
@@ -128,8 +134,45 @@ SHORT_COMPOUND_PREFIXES = (
     "app",
     "dev",
     "ops",
+    "eye",
+    "sun",
+    "ray",
+    "sky",
+    "air",
+    "bar",
+    "hub",
+    "bay",
+    "gun",
+    "lap",
+    "mop",
+    "hay",
+    "inn",
+    "tan",
 )
-ALWAYS_BAD_SUBSTRINGS = ("fail", "null", "dud", "bad", "ugh", "lash", "comic")
+SHORT_COMPOUND_SUFFIXES = (
+    "box",
+    "hub",
+    "bay",
+    "way",
+    "net",
+    "app",
+    "ops",
+    "run",
+    "bar",
+    "kit",
+    "pad",
+    "pod",
+    "map",
+    "log",
+    "lab",
+    "top",
+    "lid",
+    "bag",
+    "bed",
+    "arm",
+    "rig",
+)
+ALWAYS_BAD_SUBSTRINGS = ("fail", "null", "dud", "bad", "ugh", "lash", "comic", "sex")
 COINED_BAD_SUBSTRINGS = ("cant", "err", "rot")
 CRUDE_RHYME_TAILS = (
     "ectum",
@@ -265,12 +308,7 @@ def _is_empty_cv_nonsense(word: str, lexicon: set[str] | frozenset[str]) -> bool
         return False
     if PURE_CV3_RE.match(word) and sum(ch in "bdg" for ch in word) >= 2:
         return True
-    return (
-        len(word) >= 5
-        and word[-1] == word[-3]
-        and word[-1] in "bdgkp"
-        and word[-2] in "aeiou"
-    )
+    return len(word) >= 5 and word[-1] == word[-3] and word[-1] in "bdgkp" and word[-2] in "aeiou"
 
 
 def _spelling_flags(
@@ -300,9 +338,10 @@ def _spelling_flags(
             flags.append("tacky_double_drop")
     compound_vocab = lexicon | cmu_entries().keys() if use_cmu else lexicon
     first_cut = 3 if word.startswith(SHORT_COMPOUND_PREFIXES) else 4
+    last_cut = len(word) - 2 if word.endswith(SHORT_COMPOUND_SUFFIXES) else len(word) - 3
     if any(
         word[:cut] in compound_vocab and word[cut:] in compound_vocab
-        for cut in range(first_cut, len(word) - 3)
+        for cut in range(first_cut, last_cut)
     ):
         flags.append("clunky_compound")
     if any(
@@ -326,6 +365,12 @@ def _spelling_flags(
         flags.append("empty_cv_nonsense")
     if word in GENERIC_CS_PRIMITIVES:
         flags.append("generic_cs_primitive")
+    if use_cmu and is_inflected(word):
+        flags.append("inflected_form")
+    if use_cmu and is_pure_adjective(word) and not (word.endswith("ic") and len(word) >= 7):
+        flags.append("pure_adjective")
+    if use_cmu and is_pure_verb(word):
+        flags.append("pure_verb")
     return flags
 
 

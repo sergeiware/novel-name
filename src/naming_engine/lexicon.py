@@ -104,6 +104,26 @@ def _is_compound(word: str, left: str, right: str) -> bool:
 
 
 @cache
+def is_pure_adjective(word: str) -> bool:
+    """True when WordNet lists the word only as an adjective (no noun or verb senses)."""
+    entries = [w for w in english().words(word) if w.lemma() == word]
+    if not entries:
+        return False
+    pos = {w.pos for w in entries}
+    return bool(pos) and pos <= {"a", "s"}
+
+
+@cache
+def is_pure_verb(word: str) -> bool:
+    """True when WordNet lists the word only as a verb (no noun senses)."""
+    entries = [w for w in english().words(word) if w.lemma() == word]
+    if not entries:
+        return False
+    pos = {w.pos for w in entries}
+    return pos == {"v"}
+
+
+@cache
 def compound_parts(word: str) -> tuple[str, str] | None:
     """Split a closed compound such as "paddlewheel" into its two words."""
     known, spoken = lemmas(), cmu_entries()

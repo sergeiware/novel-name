@@ -519,7 +519,10 @@ class StorageAdapter:
         }
         with self.engine.begin() as conn:
             conn.execute(insert(human_reviews).values(**row))
-            if cand["stage_status"] not in ("verified_clean", "verified_soft"):
+            if verdict == "rejected" or cand["stage_status"] not in (
+                "verified_clean",
+                "verified_soft",
+            ):
                 conn.execute(
                     update(candidates)
                     .where(candidates.c.id == cand["id"])
@@ -528,13 +531,17 @@ class StorageAdapter:
         return {**row, "name": cand["name"], "normalized_name": cand["normalized_name"]}
 
     def get_reviewed_names(
-        self, project_id: str, *, verdicts: tuple[str, ...] | None = None
+        self,
+        project_id: str,
+        *,
+        verdicts: tuple[str, ...] | None = None,
+        all_projects: bool = False,
     ) -> set[str]:
-        stmt = (
-            select(candidates.c.normalized_name)
-            .join(human_reviews, human_reviews.c.candidate_id == candidates.c.id)
-            .where(candidates.c.project_id == project_id)
+        stmt = select(candidates.c.normalized_name).join(
+            human_reviews, human_reviews.c.candidate_id == candidates.c.id
         )
+        if not all_projects:
+            stmt = stmt.where(candidates.c.project_id == project_id)
         if verdicts:
             stmt = stmt.where(human_reviews.c.verdict.in_(verdicts))
         with self.engine.connect() as conn:
