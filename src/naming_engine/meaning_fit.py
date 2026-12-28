@@ -640,18 +640,17 @@ def judge_meaning_comparative(
     liked_anchors: Sequence[str] = (),
     rejected_anchors: Sequence[str] = (),
     min_judge_score: float = 65.0,
-    batch_size: int = 20,
+    batch_size: int = 25,
     judge_callable: Callable[[str], str] | None = None,
 ) -> list[MeaningFitScore]:
-    """Compare each candidate head-to-head against rejected and liked anchors; no boilerplate."""
+    """Compare candidates against rejected anchors, then rank survivors in comparative batches."""
     if not scored:
         return []
     if judge_callable is None:
         return list(scored)
-    rej_bar = list(rejected_anchors[:4]) or ["pharma", "gantro", "resale", "suburb"]
-    pos_bar = list(liked_anchors[:4]) or ["magnon", "soliton", "tecta", "flok"]
+    rej_bar = list(rejected_anchors[:6]) or ["pharma", "gantro", "resale", "suburb"]
 
-    # Matchup 1: every candidate must decisively beat a rejected anchor.
+    # Round 1: every candidate must decisively beat a rejected anchor.
     rej_pairs = [
         (
             (item.name, item.meaning or "coined"),
@@ -668,38 +667,66 @@ def judge_meaning_comparative(
         judge_callable=judge_callable,
     )
 
-    # Matchup 2: compare survivors against a liked anchor to separate strong fits from weak ones.
     survivors_idx = [
-        i for i, r in enumerate(rej_res) if r["winner"] == "A" and r["confidence"] >= 0.65
+        i for i, r in enumerate(rej_res) if r["winner"] == "A" and r["confidence"] >= 0.70
     ]
-    pos_pairs = [
-        (
-            (scored[i].name, scored[i].meaning or "coined"),
-            (pos_bar[k % len(pos_bar)], wordnet_meaning_text(pos_bar[k % len(pos_bar)])[:120]),
+
+    # Round 2: compare Round-1 survivors against each other in batches and write ONE standalone
+    # plain-English line explaining each passing word's real meaning/story for this project.
+    round2_by_name: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(survivors_idx), max(1, batch_size)):
+        sub_idxs = survivors_idx[start : start + max(1, batch_size)]
+        lines = [
+            "You are a strict comparative product-naming evaluator.",
+            "Compare these candidates AGAINST EACH OTHER against the liked and rejected anchors.",
+            "Keep ONLY names that a founder who liked the liked examples could plausibly shortlist.",
+            "Reject obscure foreign words without an accessible story, awkward phonetics, "
+            "unrelated everyday nouns, or weak fits.",
+            "For each candidate, give a comparative score 0-100, pass (true if >= 65), and "
+            "ONE standalone plain-English line (max 110 chars) explaining THIS word's actual "
+            "meaning/story for the project. Do NOT mention other anchor names in `reason`, and "
+            "NEVER use filler ('crisp', 'two beats', 'pairs cleanly with', 'easy to say').",
+            "",
+            f"Project brief: {brief_text}",
+        ]
+        if liked_anchors:
+            lines.append(f"Liked examples (caliber bar): {', '.join(liked_anchors)}")
+        if rejected_anchors:
+            lines.append(f"Rejected examples (avoid): {', '.join(rejected_anchors)}")
+        lines.extend(["", "Candidates to compare and rank:"])
+        for idx in sub_idxs:
+            it = scored[idx]
+            lines.append(f"- {it.name}: {it.meaning or 'coined'}")
+        lines.extend(
+            [
+                "",
+                (
+                    'Return ONLY valid JSON: {"scores": '
+                    '[{"name": str, "score": number, "pass": bool, "reason": str}]}'
+                ),
+            ]
         )
-        for k, i in enumerate(survivors_idx)
-    ]
-    pos_res_list = (
-        compare_meaning_pairs(
-            pos_pairs,
-            brief_text=brief_text,
-            liked_anchors=liked_anchors,
-            rejected_anchors=rejected_anchors,
-            batch_size=batch_size,
-            judge_callable=judge_callable,
-        )
-        if pos_pairs
-        else []
-    )
-    pos_by_idx = dict(zip(survivors_idx, pos_res_list, strict=False))
+        raw = judge_callable("\n".join(lines))
+        cleaned = raw.strip()
+        fence = re.search(r"```(?:json)?\s*([\s\S]+?)\s*```", cleaned)
+        if fence:
+            cleaned = fence.group(1).strip()
+        else:
+            obj_match = re.search(r"\{[\s\S]*\}", cleaned)
+            if obj_match:
+                cleaned = obj_match.group(0)
+        parsed = json.loads(cleaned)
+        rows = parsed.get("scores") if isinstance(parsed, dict) else parsed
+        for r in rows or []:
+            if isinstance(r, dict) and r.get("name"):
+                round2_by_name[str(r["name"]).strip().lower()] = r
 
     out: list[MeaningFitScore] = []
     for i, item in enumerate(scored):
         r_rej = rej_res[i] if i < len(rej_res) else {}
         beat_rej = r_rej.get("winner") == "A"
         rej_conf = float(r_rej.get("confidence", 0.0))
-        r_pos = pos_by_idx.get(i)
-        if not beat_rej or rej_conf < 0.65:
+        if not beat_rej or rej_conf < 0.70:
             j_score = round(max(5.0, min(40.0, (1.0 - rej_conf) * 45.0)), 2)
             out.append(
                 MeaningFitScore(
@@ -714,16 +741,15 @@ def judge_meaning_comparative(
             )
             continue
 
-        beat_pos = bool(r_pos and r_pos.get("winner") == "A")
-        pos_conf = float(r_pos.get("confidence", 0.5)) if r_pos else 0.5
-        if beat_pos:
-            j_score = round(min(98.0, 78.0 + pos_conf * 20.0), 2)
-        else:
-            # Lost to a top liked anchor: pass only if close call (pos_conf <= 0.65).
-            j_score = round(max(45.0, 74.0 - max(0.0, pos_conf - 0.50) * 60.0), 2)
-        reason = str((r_pos or {}).get("reason") or r_rej.get("reason") or "").strip()
+        verdict = round2_by_name.get(item.name) or {}
+        j_score = round(float(verdict.get("score", 0.0)), 2)
+        reason = " ".join(str(verdict.get("reason") or "").split())[:140]
         non_boilerplate = bool(reason) and not _is_boilerplate_reason(reason)
-        passed = (j_score >= min_judge_score) and non_boilerplate
+        passed = (
+            bool(verdict.get("pass", j_score >= min_judge_score))
+            and (j_score >= min_judge_score)
+            and non_boilerplate
+        )
         combined = round(0.25 * item.embedding_score + 0.75 * j_score, 2)
         out.append(
             MeaningFitScore(
