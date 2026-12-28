@@ -294,6 +294,77 @@ def build_industrial_corpus_with_provenance(
     return ordered
 
 
+_INFLECTION_GLOSS_MARKERS: tuple[str, ...] = (
+    "plural of ",
+    "inflection of ",
+    "subjunctive",
+    "indicative",
+    "participle of ",
+    "genitive",
+    "dative",
+    "accusative",
+    "connegative",
+    "first-person",
+    "second-person",
+    "third-person",
+    "past tense of ",
+    "feminine of ",
+    "masculine of ",
+    "imperative of ",
+    "conjugation of ",
+    "declension of ",
+    "alternative spelling of ",
+    "alternative form of ",
+    "obsolete spelling of ",
+    "misspelling of ",
+    "diminutive of ",
+    "augmentative of ",
+)
+
+
+def is_inflection_gloss(meaning: str) -> bool:
+    """Return True when a dictionary gloss describes a grammatical form-of/inflection."""
+    low = meaning.strip().lower()
+    if not low:
+        return False
+    return any(marker in low for marker in _INFLECTION_GLOSS_MARKERS)
+
+
+def prerank_corpus_for_brief(
+    entries: Sequence[dict[str, Any]],
+    *,
+    brief_tokens: Sequence[str],
+) -> list[dict[str, Any]]:
+    """Drop grammatical inflections and rank corpus entries by brief-keyword overlap."""
+    token_set = {t.strip().lower() for t in brief_tokens if len(t.strip()) >= 3}
+    filtered: list[dict[str, Any]] = []
+    for entry in entries:
+        meaning = str(entry.get("meaning") or "")
+        if is_inflection_gloss(meaning):
+            continue
+        filtered.append(entry)
+    if not token_set:
+        return filtered
+
+    import re
+
+    word_re = re.compile(r"[a-z]{3,}")
+
+    def _rank_key(entry: dict[str, Any]) -> tuple[int, int, int, str]:
+        w = str(entry.get("word") or "")
+        text = f"{w} {entry.get('field') or ''} {entry.get('meaning') or ''}".lower()
+        hits = len(token_set.intersection(word_re.findall(text)))
+        src = str(entry.get("source") or "")
+        src_bonus = (
+            2 if src in ("domain_allowlist", "wikipedia:glossary") else (1 if src == "oewn" else 0)
+        )
+        len_bonus = 1 if 4 <= len(w) <= 7 else 0
+        return (-hits, -src_bonus, -len_bonus, w)
+
+    filtered.sort(key=_rank_key)
+    return filtered
+
+
 def build_industrial_corpus_with_meanings(
     *,
     words_override: Sequence[str] | None = None,

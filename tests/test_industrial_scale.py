@@ -324,6 +324,25 @@ def test_coined_edit_comparative_hold_and_entered_by(tmp_path: Path) -> None:
     promoted = promote_held_candidates(store, "five-demo", names=["locus"])
     assert promoted["promoted"] == ["locus"]
 
+    # 5. Corpus inflection filter + brief pre-ranking drops form-of rows and elevates domain fits.
+    from naming_engine.corpus import is_inflection_gloss, prerank_corpus_for_brief
+
+    assert is_inflection_gloss("nominative plural of saile") is True
+    assert is_inflection_gloss("a coherent lattice vibration quantum") is False
+    ranked = prerank_corpus_for_brief(
+        [
+            {"word": "quejen", "meaning": "third-person plural present subjunctive of quejarse"},
+            {"word": "apple", "meaning": "a round sweet fruit", "source": "oewn"},
+            {
+                "word": "kegel",
+                "meaning": "structural lattice alignment frame",
+                "source": "wikipedia:glossary",
+            },
+        ],
+        brief_tokens=["lattice", "alignment", "structural", "frame"],
+    )
+    assert [r["word"] for r in ranked] == ["kegel", "apple"]
+
 
 class _FakeVerifier:
     def __init__(self, surface: str, taken: set[str]) -> None:

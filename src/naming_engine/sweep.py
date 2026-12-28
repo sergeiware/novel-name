@@ -11,7 +11,10 @@ from typing import Any
 
 import httpx
 
-from naming_engine.corpus import build_industrial_corpus_with_provenance
+from naming_engine.corpus import (
+    build_industrial_corpus_with_provenance,
+    prerank_corpus_for_brief,
+)
 from naming_engine.dictation import DictationResult, check_names, dictation_settings
 from naming_engine.gates import (
     DEFAULT_DOMAIN_ALLOWLIST,
@@ -33,6 +36,7 @@ from naming_engine.index_snapshots import (
 )
 from naming_engine.meaning_fit import (
     MeaningFitScore,
+    _expand_brief_tokens,
     build_brief_text,
     codex_batch_judge_callable,
     judge_meaning_batches,
@@ -401,6 +405,12 @@ def run_industrial_sweep(
         include_coined=include_coined,
         store=store,
     )
+    brief_text_for_rank = build_brief_text(brief)
+    if words_override is None and brief_text_for_rank:
+        corpus = prerank_corpus_for_brief(
+            corpus,
+            brief_tokens=_expand_brief_tokens(brief_text_for_rank),
+        )
     corpus_size = len(corpus)
 
     prev_state = dict(brief.get("sweep_state") or {})
