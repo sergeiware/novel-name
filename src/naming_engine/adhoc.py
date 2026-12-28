@@ -96,6 +96,7 @@ def check_names_adhoc(
     profile: str = "oss-creative",
     surfaces: list[str] | None = None,
     include_dictation: bool = False,
+    suite_anchors: list[str] | None = None,
     verifier_overrides: dict[str, VerifierAdapter] | None = None,
 ) -> dict[str, Any]:
     """Validate one or more candidate names immediately without creating a DB project."""
@@ -145,7 +146,12 @@ def check_names_adhoc(
         surf_map = collisions_by_name.get(norm, {})
         status_map = {surf: res.status for surf, res in surf_map.items()}
         gate = evaluate_registry_gate(surf_map, required_surfaces=required_checked)
-        q_report = assess_quality(norm, max_syllables=prof.max_syllables, lexicon=lex)
+        q_report = assess_quality(
+            norm,
+            suite_anchors=suite_anchors or (),
+            max_syllables=prof.max_syllables,
+            lexicon=lex,
+        )
         row: dict[str, Any] = {
             "name": raw,
             "normalized_name": norm,

@@ -154,3 +154,21 @@ def test_mcp_naming_check_names_registered_and_callable(monkeypatch: Any, tmp_pa
     assert resp is not None
     payload = json.loads(resp["result"]["content"][0]["text"])
     assert payload["results"][0]["registry_gate_passed"] is True
+
+
+def test_crude_rhyme_science_term_and_suite_separation() -> None:
+    res = adhoc.check_names_adhoc(
+        ["plasmon", "tectum", "thallus"],
+        profile="oss-creative",
+        surfaces=["pypi", "crates"],
+        suite_anchors=["tecton", "togi", "flok"],
+        verifier_overrides=_fake_overrides(),
+    )
+    by_name = {r["normalized_name"]: r for r in res["results"]}
+    assert by_name["plasmon"]["quality_passed"] is True
+    assert by_name["plasmon"]["quality_score"] >= 0.85
+    assert by_name["tectum"]["quality_passed"] is False
+    assert "crude_rhyme" in by_name["tectum"]["quality_flags"]
+    assert "too_close_to_suite" in by_name["tectum"]["quality_flags"]
+    assert by_name["thallus"]["quality_passed"] is False
+    assert "crude_rhyme" in by_name["thallus"]["quality_flags"]

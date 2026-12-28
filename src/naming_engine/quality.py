@@ -131,6 +131,24 @@ SHORT_COMPOUND_PREFIXES = (
 )
 ALWAYS_BAD_SUBSTRINGS = ("fail", "null", "dud", "bad", "ugh", "lash", "comic")
 COINED_BAD_SUBSTRINGS = ("cant", "err", "rot")
+CRUDE_RHYME_TAILS = (
+    "ectum",
+    "allus",
+    "anus",
+    "uck",
+    "unt",
+    "itch",
+    "shit",
+    "cock",
+    "dick",
+    "turd",
+    "piss",
+    "crap",
+    "fart",
+)
+ESTABLISHED_SCIENCE_TERMS = frozenset(
+    {"heddle", "plasmon", "phonon", "magnon", "spinon", "roton", "phason", "ecton"}
+)
 GENERIC_CS_PRIMITIVES = frozenset(
     {
         "trace",
@@ -209,8 +227,12 @@ def levenshtein(a: str, b: str) -> int:
 @cache
 def quality_lexicon() -> frozenset[str]:
     # WordNet avoids mistaking surnames from CMUdict for established English words.
-    # Include the specialist weaving term omitted by this edition of WordNet.
-    return lemmas() | {"heddle"}
+    # Include established specialist/physics terms omitted by this edition of WordNet.
+    return lemmas() | ESTABLISHED_SCIENCE_TERMS
+
+
+def _has_crude_rhyme(word: str) -> bool:
+    return any(word.endswith(tail) and len(word) >= len(tail) + 1 for tail in CRUDE_RHYME_TAILS)
 
 
 def _is_pharma_latin_coinage(word: str, lexicon: set[str] | frozenset[str]) -> bool:
@@ -296,6 +318,8 @@ def _spelling_flags(
         word not in lexicon and any(sub in word for sub in COINED_BAD_SUBSTRINGS)
     ):
         flags.append("awkward_connotation")
+    if _has_crude_rhyme(word):
+        flags.append("crude_rhyme")
     if _is_hollow_truncation(word, lexicon, use_cmu=use_cmu):
         flags.append("hollow_truncation")
     if _is_empty_cv_nonsense(word, lexicon):

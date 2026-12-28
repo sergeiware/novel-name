@@ -333,6 +333,11 @@ def cmd_check(
         "--surfaces",
         help="Comma-separated surfaces to check (e.g. pypi,crates,npm,github,homebrew).",
     ),
+    suite: str | None = typer.Option(
+        None,
+        "--suite",
+        help="Comma-separated existing suite names to guard against close collisions.",
+    ),
     dictation: bool = typer.Option(
         False, "--dictation", help="Also run live Piper+Whisper dictation checks."
     ),
@@ -340,12 +345,14 @@ def cmd_check(
 ) -> None:
     """Fast configurable ad-hoc validation for specific words or batches."""
     parsed_surfaces = [s.strip() for s in surfaces.split(",") if s.strip()] if surfaces else None
+    parsed_suite = [s.strip() for s in suite.split(",") if s.strip()] if suite else None
     payload = _run(
         lambda: adhoc.check_names_adhoc(
             names,
             profile=profile,
             surfaces=parsed_surfaces,
             include_dictation=dictation,
+            suite_anchors=parsed_suite,
         )
     )
     if json_output:
