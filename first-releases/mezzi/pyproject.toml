@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mezzi"
+version = "0.0.1"
+description = "Run a list of steps in dependency order and resume after a failure"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+classifiers = ["Development Status :: 2 - Pre-Alpha", "Environment :: Console"]
+dependencies = []
+
+[project.scripts]
+mezzi = "mezzi.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mezzi"]
