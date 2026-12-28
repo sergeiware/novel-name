@@ -1,5 +1,7 @@
 name: book-creative
 description: Book, series, newsletter, or creative project names (phonetic & semantic focus).
+required_surfaces: []
+max_syllables: 4
 
 prefilter:
   min_length: 3

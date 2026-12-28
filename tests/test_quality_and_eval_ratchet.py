@@ -98,7 +98,7 @@ def test_coiner_methods_and_creative_riffer_default():
     methods = {"phonosemantic_coinage", "morpheme_compression", "cross_linguistic_borrowing"}
     coiner = run_generators(["phonosemantic_coiner"], brief, profile, limit=100)
     assert {row.generation_meta["method"] for row in coiner} == methods
-    assert all(5 <= len(row.name) <= 9 and 2 <= estimate_syllables(row.name) <= 3 for row in coiner)
+    assert all(5 <= len(row.name) <= 9 and 1 <= estimate_syllables(row.name) <= 2 for row in coiner)
     riff = run_generators(["creative_riffer"], brief, profile, limit=100)
     assert riff
     assert all(row.generation_meta["method"] != "phonetic_variant" for row in riff)
@@ -126,6 +126,9 @@ def test_eval_suite_cli_runs_all_four_regression_cases():
         "held_out_taste_separation",
         "cross_domain_diversity",
         "reasoning_completeness",
+        "pharma_suffix_and_slop_rejection",
+        "hard_registry_availability_gate",
+        "judge_exemplar_calibration",
     }
     assert all(case["passed"] for case in cases.values())
     taste = cases["held_out_taste_separation"]

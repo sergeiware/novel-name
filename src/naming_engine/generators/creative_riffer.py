@@ -142,16 +142,22 @@ class CreativeRiffer:
         prefilter = profile.prefilter
         cluster = int(prefilter.get("max_consonant_cluster", 3))
         vowel_ratio = float(prefilter.get("min_vowel_ratio", 0.22))
+        max_syl = min(
+            profile.max_syllables,
+            int(prefilter.get("max_syllables", profile.max_syllables)),
+        )
         for name, method, domain, root, description, extra in round_robin(streams):
             if counts[domain] >= cap or name in seen or not 4 <= len(name) <= 8:
                 continue
             if method != "cross_domain_transfer" and (
                 sum(letter in "aeiouy" for letter in name) / len(name) < vowel_ratio
                 or any(len(run) > cluster for run in CONSONANT_RUN_RE.findall(name))
-                or estimate_syllables(name) > 3
+                or estimate_syllables(name) > max_syl
             ):
                 continue
-            if not score_candidate_quality(name, tone_profile=tone).passed:
+            if not score_candidate_quality(
+                name, tone_profile=tone, max_syllables=max_syl
+            ).passed:
                 continue
             seen.add(name)
             counts[domain] += 1

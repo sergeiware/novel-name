@@ -28,7 +28,7 @@ BORROWINGS = {
     "architecture": {
         "stoa": "Greek stoa, a covered colonnade",
         "torus": "Latin torus, a rounded moulding at the foot of a column",
-        "loggia": "Italian loggia, a roofed gallery open along one side",
+        "plinth": "Greek plinthos, a squared base supporting a column",
     },
     "botany": {
         "calyx": "Greek kalyx, the cup of sepals protecting a bud",
@@ -41,9 +41,9 @@ BORROWINGS = {
         "moraine": "French moraine, debris carried and left by a glacier",
     },
     "music": {
-        "viola": "Italian viola, the alto member of the violin family",
-        "tenuto": "Italian tenuto, held, a direction to sustain the note's full value",
         "motet": "Old French motet, a vocal composition built from independent parts",
+        "coda": "Italian coda, the concluding passage of a musical piece",
+        "timbre": "French timbre, the distinct acoustic color of an instrument",
     },
     "mythology": {
         "selene": "Greek Selene, the personification of the moon and its recurring passage",
@@ -51,29 +51,39 @@ BORROWINGS = {
         "atlas": "Greek Atlas, the Titan who bears the weight of the sky",
     },
 }
-# A stem, its source sense, and a productive ending with its own contribution.
+# Crisp, non-pharma stem compressions using attested vowel/sonorant endings.
 MORPHEMES = {
-    "craft": ("text", "Latin textus, woven fabric", "ile", "capable of being worked"),
-    "architecture": ("arc", "Latin arcus, a bow or arch", "ant", "an active bearer"),
-    "botany": ("germin", "Latin germen, a bud or sprout", "al", "pertaining to a beginning"),
-    "geology": ("lith", "Greek lithos, stone", "or", "an agent or instrument"),
-    "music": ("son", "Latin sonus, sound", "ic", "pertaining to sound"),
-    "mythology": ("numin", "Latin numen, divine presence", "is", "a compact Latin-style ending"),
+    "craft": ("tect", "Greek tekton, builder or maker", "a", "a clean open-vowel noun ending"),
+    "architecture": (
+        "stoa",
+        "Greek stoa, covered colonnade",
+        "ra",
+        "a compact architectural cadence",
+    ),
+    "botany": ("flor", "Latin flos, blossom", "et", "a compact diminutive noun ending"),
+    "geology": ("strata", "Latin stratum, layered bed", "ko", "a crisp clipped cadence"),
+    "music": ("melo", "Greek melos, song or limb", "va", "a warm resonant vowel close"),
+    "mythology": ("vesp", "Latin vesper, evening star", "a", "a compact open-vowel ending"),
 }
 OVERLAPS = {
     "craft": ("text", "Latin textus, woven fabric", "tenon", "a joint cut to fit a mortise"),
-    "architecture": ("arc", "Latin arcus, arch", "catena", "Latin catena, a chain"),
-    "geology": ("lith", "Greek lithos, stone", "thala", "Greek thalassa, sea"),
+    "architecture": (
+        "plinth",
+        "Greek plinthos, squared base",
+        "thol",
+        "Greek tholos, circular hall",
+    ),
+    "geology": ("talus", "French talus, rock slope", "lustre", "Latin lustrare, soft sheen"),
 }
 PALETTES = {
-    "organic": ("lmnr", "aoeu", "lnrm"),
-    "grounded": ("bdg", "aeou", "nrld"),
-    "lively": ("vsz", "eiou", "snrv"),
-    "organic_grounded": ("lmnrbdg", "aoeu", "lnrmd"),
+    "organic": ("lmnr", "aoeu", "lrmk"),
+    "grounded": ("bdg", "aeou", "rdkm"),
+    "lively": ("vsz", "eiou", "vkrm"),
+    "organic_grounded": ("lmnrbdg", "aoeu", "lrmk"),
 }
 
 
-def _coinages(tone: str) -> Iterator[tuple[str, str, str, str]]:
+def _coinages(tone: str, max_syllables: int = 2) -> Iterator[tuple[str, str, str, str]]:
     family = tone_family(tone)
     onsets, vowels, codas = PALETTES[family]
     for offset in range(len(codas)):
@@ -85,7 +95,7 @@ def _coinages(tone: str) -> Iterator[tuple[str, str, str, str]]:
                 if bridge == onset:
                     bridge = onsets[(i + 1) % len(onsets)]
                 coda = codas[(i + offset) % len(codas)]
-                if (i + offset) % 2 == 0:
+                if max_syllables <= 2 or (i + offset) % 2 == 0:
                     beats = (onset + v1, bridge + v2 + coda)
                     finish = f"closes on {coda}"
                 else:
@@ -125,9 +135,7 @@ def _compressions(
             continue
         name = stem + ending
         if name in quality_lexicon():
-            # Preserve the meaningful stem and choose a productive noun ending if the
-            # adjective is already an ordinary word.
-            ending, role = "on", "a compact noun naming a thing"
+            ending, role = "a", "a compact open-vowel noun ending"
             name = stem + ending
         yield (
             name,
@@ -160,6 +168,10 @@ class PhonosemanticCoiner:
         cap = int(frame.get("max_per_domain", 12))
         if budget <= 0 or cap <= 0:
             return
+        max_syl = min(
+            profile.max_syllables,
+            int(profile.prefilter.get("max_syllables", profile.max_syllables)),
+        )
         domains, banned_domains, seen = frame_domains(
             frame, {domain: tuple(words) for domain, words in BORROWINGS.items()}
         )
@@ -167,15 +179,17 @@ class PhonosemanticCoiner:
         mechanism = frame.get("mechanism") or brief.get("description") or "the tool's job"
         counts: Counter[str] = Counter()
         known = quality_lexicon()
-        streams = (_coinages(tone), _compressions(domains, seen), _borrowings(domains))
+        streams = (_coinages(tone, max_syl), _compressions(domains, seen), _borrowings(domains))
         for name, method, domain, reasoning in round_robin(streams):
             if domain in banned_domains or counts[domain] >= cap or name in seen:
                 continue
             if method != "cross_linguistic_borrowing" and (name in known or name in cmu_entries()):
                 continue
-            if not (5 <= len(name) <= 9 and 2 <= estimate_syllables(name) <= 3):
+            if not (5 <= len(name) <= 9 and 1 <= estimate_syllables(name) <= max_syl):
                 continue
-            if not score_candidate_quality(name, tone_profile=tone).passed:
+            if not score_candidate_quality(
+                name, tone_profile=tone, max_syllables=max_syl
+            ).passed:
                 continue
             seen.add(name)
             counts[domain] += 1

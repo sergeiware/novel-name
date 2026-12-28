@@ -1,8 +1,9 @@
-"""The generate, verify and dictation stages, shared by the CLI and the MCP server."""
+"""The generate, verify, dictation, rank, re-evaluate and judge stages."""
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from typing import Any
 
 from naming_engine.dictation import (
@@ -11,10 +12,12 @@ from naming_engine.dictation import (
     dictation_settings,
 )
 from naming_engine.generators import run_generators
-from naming_engine.models import CandidateSeed
+from naming_engine.judge import JudgeBackend, judge_project_candidates
+from naming_engine.models import CandidateSeed, Ranking
 from naming_engine.prefilter import prefilter_candidates
 from naming_engine.profiles import DomainProfile, load_profile
-from naming_engine.storage.adapter import StorageAdapter
+from naming_engine.ranking import score_candidate_composite
+from naming_engine.storage.adapter import NOT_TESTED, StorageAdapter
 from naming_engine.verifiers import AsyncVerificationRunner, classify_candidate_outcome
 
 
@@ -147,3 +150,179 @@ def dictation(
         "outcomes": counts,
         "results": [r.as_dict() for r in results],
     }
+
+
+def rank_project(
+    store: StorageAdapter,
+    slug: str,
+    *,
+    limit: int = 50,
+    include_disqualified: bool = False,
+) -> dict[str, Any]:
+    """Score and rank project candidates with transparent 0-100 composite breakdown."""
+    proj, profile = open_project(store, slug)
+    brief = proj["brief_json"] or {}
+    tone = (brief.get("frame") or {}).get("tone_profile", "organic_grounded")
+    rules = store.get_taste_rules(proj["id"])
+    reviews = store.list_reviews(proj["id"])
+    anchors = [
+        r.pattern_or_text.lower()
+        for r in rules
+        if r.rule_type == "anchor" and r.polarity == "prefer"
+    ]
+    cands = store.list_candidates(proj["id"])
+    collisions = store.get_collisions_by_names([c["normalized_name"] for c in cands])
+    dictated = store.get_dictation_by_candidates({c["id"] for c in cands})
+
+    ranked: list[dict[str, Any]] = []
+    excluded_count = 0
+    for cand in cands:
+        norm = cand["normalized_name"]
+        breakdown = score_candidate_composite(
+            norm,
+            collisions=collisions.get(norm),
+            required_surfaces=profile.required_surfaces,
+            dictation_info=dictated.get(cand["id"], dict(NOT_TESTED)),
+            reviews=reviews,
+            taste_rules=rules,
+            suite_anchors=anchors,
+            tone_profile=tone,
+            max_syllables=profile.max_syllables,
+        )
+        if not include_disqualified and (
+            not breakdown.registry_gate_passed or cand["stage_status"] == "disqualified"
+        ):
+            excluded_count += 1
+            continue
+        ranked.append(
+            {
+                "stage_status": cand["stage_status"],
+                "collisions": collisions.get(norm, {}),
+                **breakdown.as_dict(),
+            }
+        )
+
+    ranked.sort(key=lambda row: (-row["composite_score"], row["name"]))
+    return {
+        "project": slug,
+        "profile": profile.name,
+        "required_surfaces": profile.required_surfaces,
+        "max_syllables": profile.max_syllables,
+        "excluded_disqualified": excluded_count,
+        "candidates": ranked[:limit],
+    }
+
+
+def reevaluate_project(
+    store: StorageAdapter,
+    slug: str,
+    *,
+    include_reviewed: bool = False,
+) -> dict[str, Any]:
+    """Re-run latest hard registry gate, quality gate, and composite scoring over all candidates."""
+    proj, profile = open_project(store, slug)
+    brief = proj["brief_json"] or {}
+    tone = (brief.get("frame") or {}).get("tone_profile", "organic_grounded")
+    rules = store.get_taste_rules(proj["id"])
+    reviews = store.list_reviews(proj["id"])
+    anchors = [
+        r.pattern_or_text.lower()
+        for r in rules
+        if r.rule_type == "anchor" and r.polarity == "prefer"
+    ]
+    cands = store.list_candidates(proj["id"])
+    collisions = store.get_collisions_by_names([c["normalized_name"] for c in cands])
+    dictated = store.get_dictation_by_candidates({c["id"] for c in cands})
+
+    updated_rankings: dict[str, Ranking] = {}
+    disqualified_names: list[str] = []
+    retained = 0
+    status_changes = 0
+
+    for cand in cands:
+        norm = cand["normalized_name"]
+        current_status = cand["stage_status"]
+        if not include_reviewed and current_status.startswith("reviewed:"):
+            retained += 1
+            continue
+
+        breakdown = score_candidate_composite(
+            norm,
+            collisions=collisions.get(norm),
+            required_surfaces=profile.required_surfaces,
+            dictation_info=dictated.get(cand["id"], dict(NOT_TESTED)),
+            reviews=reviews,
+            taste_rules=rules,
+            suite_anchors=anchors,
+            tone_profile=tone,
+            max_syllables=profile.max_syllables,
+        )
+
+        failed_hard = (
+            not breakdown.registry_gate_passed
+            or not breakdown.quality_passed
+            or "dictation_common_word_collision" in breakdown.disqualify_reasons
+        )
+        if failed_hard:
+            new_status = "disqualified"
+            disqualified_names.append(norm)
+        else:
+            retained += 1
+            if current_status == "disqualified":
+                cand_colls = collisions.get(norm) or {}
+                if cand_colls:
+                    statuses = [info.get("status") for info in cand_colls.values()]
+                    new_status = (
+                        "verified_soft"
+                        if any(s in ("soft_collision", "squatted_or_inactive") for s in statuses)
+                        else "verified_clean"
+                    )
+                else:
+                    new_status = "filtered"
+            else:
+                new_status = current_status
+
+        if new_status != current_status:
+            store.update_candidate_status(cand["id"], new_status)
+            status_changes += 1
+
+        updated_rankings[norm] = Ranking(
+            score=round(breakdown.composite_score / 100.0, 4),
+            relevance=cand["relevance"],
+            length_fit=cand["length_fit"] if cand["length_fit"] is not None else 1.0,
+        )
+
+    store.update_candidate_rankings(proj["id"], updated_rankings)
+    return {
+        "project": slug,
+        "profile": profile.name,
+        "evaluated": len(cands),
+        "disqualified": len(disqualified_names),
+        "retained": retained,
+        "status_changes": status_changes,
+        "disqualified_names": sorted(disqualified_names),
+    }
+
+
+def judge(
+    store: StorageAdapter,
+    slug: str,
+    *,
+    names: Sequence[str] | None = None,
+    limit: int = 25,
+    backend: str | JudgeBackend = "heuristic",
+    model_id: str | None = None,
+    persist: bool = True,
+) -> dict[str, Any]:
+    """Run the outcome-driven judge on project candidates."""
+    _, profile = open_project(store, slug)
+    return judge_project_candidates(
+        store,
+        slug,
+        profile=profile,
+        names=names,
+        limit=limit,
+        backend=backend,
+        model_id=model_id,
+        persist=persist,
+    )

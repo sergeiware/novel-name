@@ -7,13 +7,27 @@ from datetime import UTC, datetime
 from typing import Any
 
 from naming_engine.models import REVIEW_VERDICTS
+from naming_engine.profiles import DomainProfile, load_profile
+from naming_engine.ranking import evaluate_registry_gate
 from naming_engine.storage.adapter import StorageAdapter
 
 _VERDICT_SET = frozenset(REVIEW_VERDICTS)
-_HEADER = (
-    "| Name | Meaning / Connection | Reasoning | Domain | PyPI | npm | Brew "
-    "| GitHub (graded) | Dictation | Verdict | Feedback |"
-)
+
+_SURFACE_HEADERS: dict[str, str] = {
+    "pypi": "PyPI",
+    "crates": "crates.io",
+    "npm": "npm",
+    "homebrew": "Brew",
+    "github": "GitHub (graded)",
+    "domain_com": ".com",
+    "domain_ai": ".ai",
+    "domain_io": ".io",
+    "domain_dev": ".dev",
+    "domain_org": ".org",
+    "steam": "Steam",
+    "itch": "itch.io",
+}
+_DEFAULT_SURFACES = ("pypi", "npm", "homebrew", "github")
 
 
 def dictation_label(result: dict[str, Any]) -> str:
@@ -39,6 +53,39 @@ def _format_github_cell(info: dict[str, Any] | None) -> str:
     return f"{prefix} ({', '.join(parts)})"
 
 
+def _resolve_profile(
+    project: dict[str, Any], profile: DomainProfile | None
+) -> DomainProfile | None:
+    if profile is not None:
+        return profile
+    profile_name = project.get("domain_profile")
+    if not profile_name:
+        return None
+    try:
+        brief = project.get("brief_json") or {}
+        return load_profile(str(profile_name), overrides=brief.get("profile_overrides"))
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def _table_surfaces(profile: DomainProfile | None) -> list[str]:
+    if profile is None:
+        return list(_DEFAULT_SURFACES)
+    surfaces = [s for s in profile.profile_surfaces() if "/" not in s and "namespace" not in s]
+    return surfaces or list(_DEFAULT_SURFACES)
+
+
+def _format_surface_cell(surface: str, colls: dict[str, Any]) -> str:
+    if surface == "github":
+        return _format_github_cell(colls.get("github"))
+    info = colls.get(surface)
+    if info is None:
+        return "-"
+    if hasattr(info, "status"):
+        return str(info.status)
+    return str(info.get("status", "-"))
+
+
 def render_review_markdown(
     project: dict[str, Any],
     survivors: list[dict[str, Any]],
@@ -47,11 +94,26 @@ def render_review_markdown(
     *,
     held_back: int = 0,
     require_reasoning: bool = False,
+    profile: DomainProfile | None = None,
+    include_disqualified: bool = False,
 ) -> str:
     today = datetime.now(UTC).strftime("%Y-%m-%d")
     slug = project["slug"]
     brief = project.get("brief_json") or {}
     desc = str(brief.get("description") or "").strip()
+    resolved_profile = _resolve_profile(project, profile)
+    required_surfaces = resolved_profile.required_surfaces if resolved_profile else []
+    surfaces = _table_surfaces(resolved_profile)
+
+    filtered_survivors: list[dict[str, Any]] = []
+    disqualified_count = 0
+    for row in survivors:
+        gate = evaluate_registry_gate(row.get("collisions"), required_surfaces)
+        if not gate.passed and not include_disqualified:
+            disqualified_count += 1
+            continue
+        filtered_survivors.append(row)
+
     lines = [
         f"# Naming Review Doc — `{slug}` ({today})",
         "",
@@ -71,6 +133,14 @@ def render_review_markdown(
                 "",
             ]
         )
+    if disqualified_count:
+        lines.extend(
+            [
+                f"{disqualified_count} candidates were excluded by the hard registry gate "
+                f"({', '.join(required_surfaces)}).",
+                "",
+            ]
+        )
     if rules:
         lines.append("## Active Taste Rules")
         for r in rules[:20]:
@@ -78,16 +148,26 @@ def render_review_markdown(
         lines.append("")
 
     review_by_name = {r["name"].lower(): r for r in reviews}
+    header_cells = [
+        "Name",
+        "Meaning / Connection",
+        "Reasoning",
+        "Domain",
+        *(_SURFACE_HEADERS.get(s, s) for s in surfaces),
+        "Dictation",
+        "Verdict",
+        "Feedback",
+    ]
     lines.extend(
         [
             "## Candidates",
             "",
-            _HEADER,
-            "| " + " | ".join(["---"] * 11) + " |",
+            "| " + " | ".join(header_cells) + " |",
+            "| " + " | ".join(["---"] * len(header_cells)) + " |",
         ]
     )
     missing_reasoning = []
-    for row in survivors:
+    for row in filtered_survivors:
         name = row["name"]
         meta = row.get("generation_meta") or {}
         raw_meaning = (
@@ -108,10 +188,7 @@ def render_review_markdown(
         raw_domain = meta.get("domain") or meta.get("source") or row.get("generator_name") or ""
         domain = str(raw_domain).replace("|", "/")[:30]
         colls = row.get("collisions") or {}
-        pypi = (colls.get("pypi") or {}).get("status", "-")
-        npm = (colls.get("npm") or {}).get("status", "-")
-        brew = (colls.get("homebrew") or {}).get("status", "-")
-        gh = _format_github_cell(colls.get("github"))
+        surface_cells = [_format_surface_cell(s, colls) for s in surfaces]
         existing = review_by_name.get(name.lower())
         verdict = existing["verdict"] if existing else ""
         feedback = str(existing.get("feedback_note") or "").replace("|", "/") if existing else ""
@@ -121,10 +198,7 @@ def render_review_markdown(
             meaning,
             reasoning or "Missing reasoning",
             domain,
-            pypi,
-            npm,
-            brew,
-            gh,
+            *surface_cells,
             spoken,
             verdict,
             feedback,
@@ -145,7 +219,7 @@ def parse_review_markdown(text: str) -> list[dict[str, str]]:
         if not line.startswith("|") or not line.endswith("|"):
             continue
         cells = [c.strip() for c in line.strip("|").split("|")]
-        if len(cells) < 9:
+        if len(cells) < 6:
             continue
         first = cells[0].strip("` ").lower()
         if first == "name" and "Verdict" in cells:

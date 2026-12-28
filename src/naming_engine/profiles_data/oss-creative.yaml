@@ -1,5 +1,7 @@
 name: oss-creative
 description: Creative coinages and metaphors for open-source backend packages and CLIs.
+required_surfaces: [pypi, crates]
+max_syllables: 2
 generators:
   - creative_riffer
   - phonosemantic_coiner
@@ -14,7 +16,7 @@ prefilter:
   max_length: 9
   compound_max_length: 8
   min_syllables: 1
-  max_syllables: 3
+  max_syllables: 2
   ascii_slug_only: true
   normal_spelling_only: false
   ban_posix_binaries: true
