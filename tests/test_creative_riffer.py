@@ -102,15 +102,12 @@ def test_registered_generator_uses_seed_fallback_and_diverse_default_lexicon() -
 def test_oss_creative_profile_uses_existing_filters_and_verification_tiers() -> None:
     profile = load_profile("oss-creative")
     assert profile.generators == [
+        "creative_riffer",
         "brand_synth",
         "wikidata_miner",
-        "creative_riffer",
-        "phonosemantic_coiner",
-        "phonetic_synth",
-        "combinatorial_permuter",
         "wikipedia_miner",
-        "wiktionary_miner",
         "datamuse_expander",
+        "wiktionary_miner",
         "wordnet_walker",
     ]
     assert profile.prefilter == {
@@ -162,6 +159,8 @@ class DemoSpeaker:
     name = "demo"
 
     def speak(self, text: str, voice: str) -> dictation.Audio:
+        if voice == "en_US-joe-medium" and text.startswith("Open"):
+            text = text.replace("darlan", "darlam")
         return dictation.Audio(samples=text, rate=16000)
 
 
@@ -175,11 +174,10 @@ class DemoTranscriber:
             "vorlan": "Zentavo",
             "splitto": "Zenta Vo",
             "varlan": "Zentavo" if model == "medium.en" else "Zentiva",
-            "farlan": "Zentavo" if text.startswith(("Open", "I", "Can")) else "farlan",
-            "darlan": "Zentavo" if text.startswith("Open") and model == "medium.en" else "darlan",
+            "farlan": "Zentavo" if text.startswith(("Open", "I")) else "farlan",
+            "darlam": "Zentavo" if model == "medium.en" else "darlan",
             "arlano": "Zentavo"
-            if text.startswith(("Open", "I", "Can"))
-            or (text.startswith("Move") and model == "medium.en")
+            if text.startswith(("Open", "I")) or (text.startswith("We") and model == "medium.en")
             else "arlano",
         }.items():
             text = text.replace(candidate, replacement)
