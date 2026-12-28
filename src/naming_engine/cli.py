@@ -12,7 +12,7 @@ from typing import Any
 import typer
 import yaml
 
-from naming_engine import pipeline
+from naming_engine import adhoc, pipeline
 from naming_engine.eval_suite import run_eval_suite
 from naming_engine.generators import list_generators
 from naming_engine.lexicon import WordNetUnavailableError
@@ -320,6 +320,56 @@ def cmd_feedback_list(
     for entry in entries:
         scope = entry.get("target_scope", "global")
         typer.echo(f"[{scope}] {entry['recorded_at']}  {entry['verbatim_text']}")
+
+
+@app.command("check")
+def cmd_check(
+    names: list[str] = typer.Argument(..., help="One or more candidate names to validate."),
+    profile: str = typer.Option(
+        "oss-creative", "--profile", help="Domain profile for required registries and syllables."
+    ),
+    surfaces: str | None = typer.Option(
+        None,
+        "--surfaces",
+        help="Comma-separated surfaces to check (e.g. pypi,crates,npm,github,homebrew).",
+    ),
+    dictation: bool = typer.Option(
+        False, "--dictation", help="Also run live Piper+Whisper dictation checks."
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print results as JSON."),
+) -> None:
+    """Fast configurable ad-hoc validation for specific words or batches."""
+    parsed_surfaces = [s.strip() for s in surfaces.split(",") if s.strip()] if surfaces else None
+    payload = _run(
+        lambda: adhoc.check_names_adhoc(
+            names,
+            profile=profile,
+            surfaces=parsed_surfaces,
+            include_dictation=dictation,
+        )
+    )
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2))
+        return
+    checked = payload["surfaces_checked"]
+    surf_hdr = " ".join(f"{s.upper():<8}" for s in checked if s != "github")
+    typer.echo(f"Profile: {payload['profile']} (required: {', '.join(payload['required_surfaces']) or 'none'})")
+    typer.echo(f"{'NAME':<14} {'GATE':<6} {'QUAL':>5}  {surf_hdr}  TOP GITHUB")
+    for row in payload["results"]:
+        gate = "PASS" if row["registry_gate_passed"] else "FAIL"
+        surf_vals = " ".join(
+            f"{row['surfaces'].get(s, '-'):<8}" for s in checked if s != "github"
+        )
+        gh = row.get("top_github")
+        if gh and gh.get("full_name"):
+            gh_str = f"{gh['full_name']} ({gh['stars']}*, {gh['pushed_at']}): {gh['description']}"
+        elif gh:
+            gh_str = "clear (0*)"
+        else:
+            gh_str = "-"
+        typer.echo(
+            f"{row['name']:<14} {gate:<6} {row['quality_score']:>5.2f}  {surf_vals}  {gh_str[:90]}"
+        )
 
 
 @app.command("eval-suite")
