@@ -158,24 +158,31 @@ def _compute_stats(
         elapsed_hours = max(0.25, (now - earliest_dt).total_seconds() / 3600.0)
     survivors_per_hour = round(recent_survivors / elapsed_hours, 1) if recent_survivors else 0.0
 
+    direct_reviews = [
+        r for r in reviews if str(r.get("entered_by") or "user").strip().lower() == "user"
+    ]
+    bulk_review_count = len(reviews) - len(direct_reviews)
+
     liked_count = sum(
-        1 for r in reviews if str(r.get("verdict") or "").lower() in ("liked", "like", "locked")
+        1
+        for r in direct_reviews
+        if str(r.get("verdict") or "").lower() in ("liked", "like", "locked")
     )
     maybe_count = sum(
         1
-        for r in reviews
+        for r in direct_reviews
         if str(r.get("verdict") or "").lower() in ("shortlisted", "shortlist", "maybe")
     )
     rejected_count = sum(
-        1 for r in reviews if str(r.get("verdict") or "").lower() in NEGATIVE_VERDICTS
+        1 for r in direct_reviews if str(r.get("verdict") or "").lower() in NEGATIVE_VERDICTS
     )
-    total_reviewed = len(reviews)
+    total_reviewed = len(direct_reviews)
     positive_total = sum(
-        1 for r in reviews if str(r.get("verdict") or "").lower() in POSITIVE_VERDICTS
+        1 for r in direct_reviews if str(r.get("verdict") or "").lower() in POSITIVE_VERDICTS
     )
     liked_share = round((positive_total / total_reviewed) * 100.0, 1) if total_reviewed else 0.0
 
-    recent_20 = reviews[:20]
+    recent_20 = direct_reviews[:20]
     recent_pos = sum(
         1 for r in recent_20 if str(r.get("verdict") or "").lower() in POSITIVE_VERDICTS
     )
@@ -187,6 +194,7 @@ def _compute_stats(
         "survivors_per_hour": survivors_per_hour,
         "runs_24h": int(runs_24h),
         "reviewed_count": total_reviewed,
+        "bulk_review_count": bulk_review_count,
         "liked_count": liked_count,
         "maybe_count": maybe_count,
         "rejected_count": rejected_count,

@@ -96,9 +96,16 @@ def build_coined_candidates(
     min_length: int = 4,
     max_length: int = 7,
 ) -> list[tuple[str, str]]:
-    """Generate deterministic crisp clippings and 1-letter phonetic riffs with meanings."""
+    """Generate deterministic two-root blends (no lazy 1-letter swaps or single-root riffs)."""
     source_roots = list(roots) if roots is not None else list(DEFAULT_COINAGE_ROOTS)
+    cleaned_roots: list[tuple[str, str]] = []
+    for root, gloss in source_roots:
+        base = _clean_word(root)
+        if base is not None and len(base) >= 4:
+            cleaned_roots.append((base, gloss))
+
     seen: set[str] = set()
+    used_pairs: set[tuple[str, str]] = set()
     out: list[tuple[str, str]] = []
 
     def _emit(word: str, meaning: str) -> None:
@@ -110,28 +117,26 @@ def build_coined_candidates(
         seen.add(w)
         out.append((w, meaning))
 
-    for root, gloss in source_roots:
-        base = _clean_word(root)
-        if base is None:
-            continue
-        if min_length <= len(base) <= max_length:
-            _emit(base, f"domain root '{base}' ({gloss})")
-        # Crisp 4-6 letter clippings + clean endings
-        for cut in (4, 5, 6):
-            if cut < len(base):
-                stem = base[:cut]
-                _emit(stem, f"clipping of '{base}' ({gloss})")
-                if stem[-1] not in "aeiouy":
-                    for end in _CLEAN_ENDINGS:
-                        _emit(stem + end, f"coined from '{base}' ({gloss})")
-        # Single-vowel riffs on short stems (e.g. bento -> binto style)
-        short = base[:6] if len(base) > 6 else base
-        for i, ch in enumerate(short):
-            for src, dst in _VOWEL_SWAPS:
-                if ch == src:
-                    riffed = short[:i] + dst + short[i + 1 :]
-                    if riffed != base:
-                        _emit(riffed, f"phonetic riff of '{base}' ({gloss})")
+    # Clear two-root blends only (prefix of root A + suffix of root B), max 1 per root pair.
+    for i, (r1, g1) in enumerate(cleaned_roots):
+        prefix = r1[:3]
+        for j, (r2, g2) in enumerate(cleaned_roots):
+            if i == j or r1[:3] == r2[:3]:
+                continue
+            pair = (r1, r2)
+            if pair in used_pairs:
+                continue
+            suffix = r2[-3:]
+            blend = prefix + suffix
+            # Require at least one vowel and no awkward triple consonants at the seam.
+            if (
+                min_length <= len(blend) <= max_length
+                and any(c in "aeiouy" for c in blend)
+                and prefix[-1] != suffix[0]
+                and (prefix[-1] in "aeiouy" or suffix[0] in "aeiouy")
+            ):
+                used_pairs.add(pair)
+                _emit(blend, f"blend of '{r1}' ({g1}) + '{r2}' ({g2})")
     return out
 
 

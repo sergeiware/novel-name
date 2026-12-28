@@ -678,6 +678,65 @@ def _extract_misheard_tokens(misheard: Sequence[Any]) -> tuple[list[str], bool]:
     return tokens, structured
 
 
+def check_coined_edit_gate(
+    word: str,
+    *,
+    is_coined: bool = False,
+    roots: Sequence[str] = (),
+    existing_candidates: Sequence[str] = (),
+    frequency_ranks: dict[str, int] | None = None,
+) -> list[str]:
+    """Drop coined words that are only a small edit of a real word or another candidate.
+
+    Allows a coined candidate only when it is itself a real dictionary word or a clear blend
+    of two or more distinct roots.
+    """
+    if not is_coined:
+        return []
+    clean = word.strip().lower()
+    known_dict = lemmas()
+    ranks = frequency_ranks if frequency_ranks is not None else load_cached_frequency()
+    # Real dictionary words are exempt.
+    if clean in known_dict or (ranks is not None and ranks.get(clean, 999999) <= 35000):
+        return []
+    distinct_roots = {r.strip().lower() for r in roots if r and r.strip()}
+    is_two_root_blend = len(distinct_roots) >= 2
+
+    # Always drop small edits of another already-admitted candidate.
+    for other in existing_candidates:
+        o = other.strip().lower()
+        if not o or o == clean:
+            continue
+        dist = levenshtein(clean, o)
+        if dist <= 1 or (min(len(clean), len(o)) >= 5 and dist <= 2 and clean[0] == o[0]):
+            return [f"coined_small_edit_of_candidate:{o}"]
+
+    if is_two_root_blend:
+        return []
+
+    # Reject small edits of real English words (1-letter swap/insert/delete, or stem + 1-2 suffix).
+    if len(clean) >= 4:
+        for cut in (1, 2):
+            stem = clean[:-cut]
+            if len(stem) >= 4 and (
+                stem in known_dict or (ranks is not None and ranks.get(stem, 999999) <= 25000)
+            ):
+                return [f"coined_small_edit_of_word:{stem}"]
+        # Check same-length 1-letter swaps against common English words (top 25k + WordNet).
+        check_pool = (
+            {w for w, r in ranks.items() if r <= 25000 and abs(len(w) - len(clean)) <= 1}
+            if ranks is not None
+            else {w for w in known_dict if abs(len(w) - len(clean)) <= 1}
+        )
+        for real in check_pool:
+            if real[0] != clean[0] and len(real) != len(clean):
+                continue
+            dist = levenshtein(clean, real)
+            if dist <= 1 or (len(clean) >= 6 and dist == 2 and clean[:2] == real[:2]):
+                return [f"coined_small_edit_of_word:{real}"]
+    return []
+
+
 def check_dictation_gate(dictation_info: dict[str, Any] | None) -> list[str]:
     """Hard dictation gate: fail on common-word collision or unrecoverable garbling.
 

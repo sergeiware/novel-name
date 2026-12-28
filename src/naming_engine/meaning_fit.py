@@ -482,6 +482,263 @@ def judge_meaning_batches(
     return updated
 
 
+_BOILERPLATE_PHRASES: tuple[str, ...] = (
+    "pairs cleanly with",
+    "crisp two-beat",
+    "crisp two beats",
+    "two bouncy syllables",
+    "punchy two-syllable",
+    "easy to say and remember",
+)
+
+
+def _is_boilerplate_reason(reason: str) -> bool:
+    low = reason.strip().lower()
+    if len(low) < 12:
+        return True
+    return any(phrase in low for phrase in _BOILERPLATE_PHRASES)
+
+
+def compare_meaning_pairs(
+    pairs: Sequence[tuple[tuple[str, str], tuple[str, str]]],
+    *,
+    brief_text: str,
+    liked_anchors: Sequence[str] = (),
+    rejected_anchors: Sequence[str] = (),
+    batch_size: int = 20,
+    judge_callable: Callable[[str], str] | None = None,
+) -> list[dict[str, Any]]:
+    """Run batched pairwise A-vs-B preference comparisons using liked and rejected anchors."""
+    if not pairs or judge_callable is None:
+        return []
+    out: list[dict[str, Any]] = []
+    for start in range(0, len(pairs), max(1, batch_size)):
+        batch = pairs[start : start + max(1, batch_size)]
+        lines = [
+            "You are a comparative product-naming evaluator. Do NOT praise candidates.",
+            "For each numbered pair (A vs B), pick the ONE name (A or B) that better fits "
+            "this project's taste and meaning.",
+            "Taste rules: strongly prefer short 4-7 letter, 1-2 syllable names with clean "
+            "sound and memorable story/vibe (like the liked examples). Penalize 3+ syllable "
+            "or stiff/archaic/obscure jargon (e.g. technical adjectives, historical titles, "
+            "obscure foreign words), random unrelated nouns, and lazy 1-letter riffs.",
+            "Write ONE concrete plain-English line (max 110 chars) explaining the actual "
+            "meaning/story difference. NEVER use generic filler ('crisp', 'two beats', "
+            "'pairs cleanly with', 'easy to say').",
+            "",
+            f"Project brief: {brief_text}",
+        ]
+        if liked_anchors:
+            lines.append(f"Liked examples (prefer this caliber/story): {', '.join(liked_anchors)}")
+        if rejected_anchors:
+            lines.append(
+                f"Rejected examples (avoid this vibe/laziness): {', '.join(rejected_anchors)}"
+            )
+        lines.extend(["", "Pairs:"])
+        for idx, ((a_name, a_desc), (b_name, b_desc)) in enumerate(batch, 1):
+            lines.append(
+                f"{idx}. A={a_name} ({a_desc or 'coined'})  VS  B={b_name} ({b_desc or 'coined'})"
+            )
+        lines.extend(
+            [
+                "",
+                (
+                    'Return ONLY valid JSON: {"picks": '
+                    '[{"id": int, "winner": "A"|"B", "confidence": number, "reason": str}]}'
+                ),
+            ]
+        )
+        raw = judge_callable("\n".join(lines))
+        cleaned = raw.strip()
+        fence = re.search(r"```(?:json)?\s*([\s\S]+?)\s*```", cleaned)
+        if fence:
+            cleaned = fence.group(1).strip()
+        else:
+            obj_match = re.search(r"\{[\s\S]*\}", cleaned)
+            if obj_match:
+                cleaned = obj_match.group(0)
+        parsed = json.loads(cleaned)
+        picks = parsed.get("picks") if isinstance(parsed, dict) else parsed
+        by_id = {int(p.get("id", 0)): p for p in (picks or []) if isinstance(p, dict)}
+        for idx, ((a_name, _), (b_name, _)) in enumerate(batch, 1):
+            row = by_id.get(idx) or {}
+            winner = str(row.get("winner") or "").strip().upper()
+            if winner not in ("A", "B"):
+                winner = ""
+            out.append(
+                {
+                    "a": a_name,
+                    "b": b_name,
+                    "winner": winner,
+                    "winner_name": a_name if winner == "A" else (b_name if winner == "B" else ""),
+                    "confidence": float(row.get("confidence", 0.5)),
+                    "reason": " ".join(str(row.get("reason") or "").split())[:140],
+                }
+            )
+    return out
+
+
+def validate_comparative_evaluator(
+    unseen_liked: Sequence[tuple[str, str]],
+    unseen_rejected: Sequence[tuple[str, str]],
+    *,
+    brief_text: str,
+    train_liked_anchors: Sequence[str] = (),
+    train_rejected_anchors: Sequence[str] = (),
+    min_agreement: float = 0.80,
+    judge_callable: Callable[[str], str] | None = None,
+) -> dict[str, Any]:
+    """Measure pairwise agreement on UNSEEN liked-vs-rejected pairs; < min_agreement fails."""
+    if not unseen_liked or not unseen_rejected or judge_callable is None:
+        return {
+            "passed": False,
+            "agreement": 0.0,
+            "correct": 0,
+            "total": 0,
+            "min_agreement": min_agreement,
+        }
+    import hashlib
+
+    pairs: list[tuple[tuple[str, str], tuple[str, str]]] = []
+    expected: list[str] = []
+    # Pair every unseen rejected item against an unseen liked item with deterministic A/B order.
+    for idx, rej in enumerate(unseen_rejected):
+        pos = unseen_liked[idx % len(unseen_liked)]
+        flip = int(hashlib.sha256(f"{pos[0]}:{rej[0]}".encode()).hexdigest()[:2], 16) % 2 == 1
+        if flip:
+            pairs.append((rej, pos))
+            expected.append("B")
+        else:
+            pairs.append((pos, rej))
+            expected.append("A")
+
+    results = compare_meaning_pairs(
+        pairs,
+        brief_text=brief_text,
+        liked_anchors=train_liked_anchors,
+        rejected_anchors=train_rejected_anchors,
+        judge_callable=judge_callable,
+    )
+    correct = sum(1 for res, exp in zip(results, expected, strict=False) if res["winner"] == exp)
+    total = len(expected)
+    agreement = round(correct / total, 4) if total else 0.0
+    return {
+        "passed": agreement >= min_agreement,
+        "agreement": agreement,
+        "agreement_pct": round(agreement * 100.0, 1),
+        "correct": correct,
+        "total": total,
+        "min_agreement": min_agreement,
+        "details": results,
+    }
+
+
+def judge_meaning_comparative(
+    scored: Sequence[MeaningFitScore],
+    *,
+    brief_text: str,
+    liked_anchors: Sequence[str] = (),
+    rejected_anchors: Sequence[str] = (),
+    min_judge_score: float = 65.0,
+    batch_size: int = 20,
+    judge_callable: Callable[[str], str] | None = None,
+) -> list[MeaningFitScore]:
+    """Compare each candidate head-to-head against rejected and liked anchors; no boilerplate."""
+    if not scored:
+        return []
+    if judge_callable is None:
+        return list(scored)
+    rej_bar = list(rejected_anchors[:4]) or ["pharma", "gantro", "resale", "suburb"]
+    pos_bar = list(liked_anchors[:4]) or ["magnon", "soliton", "tecta", "flok"]
+
+    # Matchup 1: every candidate must decisively beat a rejected anchor.
+    rej_pairs = [
+        (
+            (item.name, item.meaning or "coined"),
+            (rej_bar[i % len(rej_bar)], wordnet_meaning_text(rej_bar[i % len(rej_bar)])[:120]),
+        )
+        for i, item in enumerate(scored)
+    ]
+    rej_res = compare_meaning_pairs(
+        rej_pairs,
+        brief_text=brief_text,
+        liked_anchors=liked_anchors,
+        rejected_anchors=rejected_anchors,
+        batch_size=batch_size,
+        judge_callable=judge_callable,
+    )
+
+    # Matchup 2: compare survivors against a liked anchor to separate strong fits from weak ones.
+    survivors_idx = [
+        i for i, r in enumerate(rej_res) if r["winner"] == "A" and r["confidence"] >= 0.65
+    ]
+    pos_pairs = [
+        (
+            (scored[i].name, scored[i].meaning or "coined"),
+            (pos_bar[k % len(pos_bar)], wordnet_meaning_text(pos_bar[k % len(pos_bar)])[:120]),
+        )
+        for k, i in enumerate(survivors_idx)
+    ]
+    pos_res_list = (
+        compare_meaning_pairs(
+            pos_pairs,
+            brief_text=brief_text,
+            liked_anchors=liked_anchors,
+            rejected_anchors=rejected_anchors,
+            batch_size=batch_size,
+            judge_callable=judge_callable,
+        )
+        if pos_pairs
+        else []
+    )
+    pos_by_idx = dict(zip(survivors_idx, pos_res_list, strict=False))
+
+    out: list[MeaningFitScore] = []
+    for i, item in enumerate(scored):
+        r_rej = rej_res[i] if i < len(rej_res) else {}
+        beat_rej = r_rej.get("winner") == "A"
+        rej_conf = float(r_rej.get("confidence", 0.0))
+        r_pos = pos_by_idx.get(i)
+        if not beat_rej or rej_conf < 0.65:
+            j_score = round(max(5.0, min(40.0, (1.0 - rej_conf) * 45.0)), 2)
+            out.append(
+                MeaningFitScore(
+                    name=item.name,
+                    embedding_score=item.embedding_score,
+                    judge_score=j_score,
+                    combined_score=round(0.25 * item.embedding_score + 0.75 * j_score, 2),
+                    passed=False,
+                    meaning=item.meaning,
+                    rationale=str(r_rej.get("reason") or "Lost comparative check vs rejected bar."),
+                )
+            )
+            continue
+
+        beat_pos = bool(r_pos and r_pos.get("winner") == "A")
+        pos_conf = float(r_pos.get("confidence", 0.5)) if r_pos else 0.5
+        if beat_pos:
+            j_score = round(min(98.0, 78.0 + pos_conf * 20.0), 2)
+        else:
+            # Lost to a top liked anchor: pass only if close call (pos_conf <= 0.65).
+            j_score = round(max(45.0, 74.0 - max(0.0, pos_conf - 0.50) * 60.0), 2)
+        reason = str((r_pos or {}).get("reason") or r_rej.get("reason") or "").strip()
+        non_boilerplate = bool(reason) and not _is_boilerplate_reason(reason)
+        passed = (j_score >= min_judge_score) and non_boilerplate
+        combined = round(0.25 * item.embedding_score + 0.75 * j_score, 2)
+        out.append(
+            MeaningFitScore(
+                name=item.name,
+                embedding_score=item.embedding_score,
+                judge_score=j_score,
+                combined_score=combined,
+                passed=passed,
+                meaning=item.meaning,
+                rationale=reason or "rejected_boilerplate_or_empty_reason",
+            )
+        )
+    return out
+
+
 def codex_batch_judge_callable(
     *,
     cx_bin: str | None = None,
