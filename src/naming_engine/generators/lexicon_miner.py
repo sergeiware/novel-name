@@ -7,6 +7,7 @@ import random
 from collections.abc import Iterator
 from typing import Any
 
+from naming_engine.index_snapshots import LocalRegistrySnapshots
 from naming_engine.lexicon import (
     cmu_entries,
     compound_parts,
@@ -18,7 +19,6 @@ from naming_engine.lexicon import (
 from naming_engine.models import CandidateSeed
 from naming_engine.profiles import DomainProfile
 from naming_engine.quality import score_candidate_quality
-from naming_engine.verifiers.pypi import load_cached_pypi_index, normalize_pep503
 
 # WordNet lexicographer noun domains that yield evocative, crisp product names
 # (excluding person names, body parts, diseases, and mundane food/animal clutter).
@@ -83,7 +83,7 @@ class LexiconMiner:
             return
         cmu = cmu_entries()
         homophones = _build_homophone_set(cmu)
-        pypi_taken = load_cached_pypi_index()
+        snapshots = LocalRegistrySnapshots.load()
         min_len = max(4, int(profile.prefilter.get("min_length", 4)))
         max_len = min(8, int(profile.prefilter.get("max_length", 8)))
         max_syl = min(2, int(profile.max_syllables))
@@ -108,7 +108,7 @@ class LexiconMiner:
                 ):
                     continue
                 seen.add(word)
-                if pypi_taken is not None and normalize_pep503(word) in pypi_taken:
+                if any(s != "homebrew" for s in snapshots.taken_surfaces(word)):
                     continue
                 prons = cmu.get(word)
                 if not prons:
@@ -155,7 +155,8 @@ class LexiconMiner:
                             "domain": k,
                             "meaning": definition,
                             "quality_score": round(score, 3),
-                            "pypi_prefiltered": pypi_taken is not None,
+                            "pypi_prefiltered": snapshots.pypi is not None,
+                            "crates_prefiltered": snapshots.crates is not None,
                         },
                     )
                     yielded += 1

@@ -3,43 +3,34 @@
 from __future__ import annotations
 
 import asyncio
-import os
-import re
-import time
 from pathlib import Path
 from typing import Any
 
 import httpx
 
+from naming_engine.index_snapshots import (
+    DAILY_TTL_SECONDS as INDEX_TTL_SECONDS,
+)
+from naming_engine.index_snapshots import (
+    PYPI_SIMPLE_INDEX_URL,
+    load_cached_pypi,
+    normalize_pep503,
+    pypi_cache_file,
+    write_pypi_snapshot,
+)
 from naming_engine.models import CollisionResult
 from naming_engine.verifiers import TokenBucket, request_with_backoff
 
-PYPI_SIMPLE_INDEX_URL = "https://pypi.org/simple/"
-INDEX_TTL_SECONDS = 24 * 3600
 BULK_THRESHOLD = 10
-_PEP503_RE = re.compile(r"[-_.]+")
-
-
-def normalize_pep503(name: str) -> str:
-    return _PEP503_RE.sub("-", name).lower()
 
 
 def default_pypi_cache_file(cache_dir: Path | None = None) -> Path:
-    if cache_dir is None:
-        xdg = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-        cache_dir = Path(xdg) / "novel-name"
-    return cache_dir / "pypi-simple-index.txt"
+    return pypi_cache_file(cache_dir)
 
 
 def load_cached_pypi_index(cache_dir: Path | None = None) -> frozenset[str] | None:
     """Return the local PEP 503 PyPI name set if a fresh snapshot is on disk, else None."""
-    cache_file = default_pypi_cache_file(cache_dir)
-    if not cache_file.is_file():
-        return None
-    if time.time() - cache_file.stat().st_mtime >= INDEX_TTL_SECONDS:
-        return None
-    lines = cache_file.read_text(encoding="utf-8").splitlines()
-    return frozenset(line for line in lines if line)
+    return load_cached_pypi(cache_dir, ttl_seconds=INDEX_TTL_SECONDS)
 
 
 class PypiVerifier:
@@ -92,9 +83,7 @@ class PypiVerifier:
             )
         except Exception:
             return None
-        cache_file = default_pypi_cache_file(self.cache_dir)
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-        cache_file.write_text("\n".join(sorted(names)) + "\n", encoding="utf-8")
+        write_pypi_snapshot(names, self.cache_dir)
         self._mem_index = names
         return names
 
@@ -106,8 +95,11 @@ class PypiVerifier:
     ) -> list[CollisionResult]:
         use_bulk = bool(config.get("pypi_bulk_index", True))
         if use_bulk and len(names) >= BULK_THRESHOLD:
-            bulk_index = await self._load_bulk_index(client, config)
+            bulk_index = self._mem_index or load_cached_pypi_index(self.cache_dir)
+            if bulk_index is None:
+                bulk_index = await self._load_bulk_index(client, config)
             if bulk_index is not None:
+                self._mem_index = bulk_index
                 results: list[CollisionResult] = []
                 for name in names:
                     taken = normalize_pep503(name) in bulk_index

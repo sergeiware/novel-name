@@ -1,0 +1,517 @@
+"""Hard candidate gates with stored reasons (length, frequency, owned, phonetics, dictation)."""
+
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, field
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+from naming_engine.dictation import COMMON_SPOKEN_WORDS
+from naming_engine.index_snapshots import load_cached_frequency
+from naming_engine.lexicon import cmu_entries, english, lemmas
+from naming_engine.quality import assess_quality, estimate_syllables, levenshtein
+
+OWNED_NAMES_ENV = "NOVEL_NAME_OWNED_NAMES_FILE"
+DEFAULT_MAX_LENGTH = 7
+DEFAULT_MIN_LENGTH = 4
+DEFAULT_MAX_SYLLABLES = 2
+DEFAULT_MAX_FREQUENCY_RANK = 35000
+
+# Free domain-specific technical/scientific terms exempt from the general-English frequency floor
+# (condensed matter, alignment, shared states, physics, geometry, and precision craft).
+DEFAULT_DOMAIN_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "anyon",
+        "boson",
+        "caliper",
+        "clave",
+        "cohere",
+        "datum",
+        "ecton",
+        "eigen",
+        "exciton",
+        "fermion",
+        "ferrule",
+        "hadron",
+        "heddle",
+        "lattice",
+        "lepton",
+        "locus",
+        "magnon",
+        "mantle",
+        "meson",
+        "muon",
+        "nexus",
+        "phason",
+        "phonon",
+        "photon",
+        "pion",
+        "plasmon",
+        "plumb",
+        "polaron",
+        "quanta",
+        "quark",
+        "quorum",
+        "roton",
+        "skyrmion",
+        "soliton",
+        "spinon",
+        "stasis",
+        "stratum",
+        "synapse",
+        "tecton",
+        "tensor",
+        "truss",
+        "valence",
+        "verge",
+        "vernier",
+        "vortex",
+    }
+)
+
+_ARCHAIC_MARKERS = (
+    "(archaic)",
+    "archaic ",
+    "(obsolete)",
+    "obsolete ",
+    "(dated)",
+    "(historical)",
+    "(dialect)",
+    "(scottish)",
+    "(british)",
+    "an archaic ",
+    "obsolete term",
+    "archaic term",
+)
+
+_G2P_DIGRAPHS: tuple[tuple[str, str], ...] = (
+    ("ph", "F"),
+    ("ch", "CH"),
+    ("sh", "SH"),
+    ("th", "TH"),
+    ("ck", "K"),
+    ("qu", "KW"),
+    ("wh", "W"),
+    ("kn", "N"),
+    ("wr", "R"),
+    ("gh", ""),
+    ("dg", "JH"),
+    ("tch", "CH"),
+)
+
+
+def default_owned_names_file() -> Path:
+    env = os.environ.get(OWNED_NAMES_ENV, "").strip()
+    if env:
+        return Path(env).expanduser()
+    xdg = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(xdg) / "novel-name" / "owned-names.txt"
+
+
+def load_owned_names(owned_names_file: Path | None = None) -> tuple[str, ...]:
+    """Read private owned names from a local file (never tracked in the public repo)."""
+    path = owned_names_file if owned_names_file is not None else default_owned_names_file()
+    if not path.is_file():
+        return ()
+    seen: set[str] = set()
+    out: list[str] = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip().lower()
+        clean = re.sub(r"[^a-z0-9]", "", line)
+        if clean and clean not in seen:
+            seen.add(clean)
+            out.append(clean)
+    return tuple(out)
+
+
+def _strip_stress(phones: Sequence[str]) -> tuple[str, ...]:
+    return tuple(p.rstrip("012") for p in phones if p)
+
+
+def g2p_skeleton(word: str) -> tuple[str, ...]:
+    """Deterministic grapheme-to-phoneme skeleton (handles silent trailing 'e')."""
+    clean = re.sub(r"[^a-z]", "", word.strip().lower())
+    if not clean:
+        return ()
+    s = clean
+    if (
+        len(s) >= 4
+        and s.endswith("e")
+        and s[-2] not in "aeiouy"
+        and any(c in "aeiouy" for c in s[:-1])
+    ):
+        s = s[:-1]
+    tokens: list[str] = []
+    i = 0
+    n = len(s)
+    while i < n:
+        matched = False
+        for pat, rep in _G2P_DIGRAPHS:
+            if s.startswith(pat, i):
+                if rep:
+                    tokens.append(rep)
+                i += len(pat)
+                matched = True
+                break
+        if matched:
+            continue
+        ch = s[i]
+        if i + 1 < n and s[i + 1] == ch:
+            i += 1
+            continue
+        if ch in "aeiouy":
+            if not tokens or tokens[-1] != "V":
+                tokens.append("V")
+        elif ch == "c":
+            tokens.append("S" if i + 1 < n and s[i + 1] in "eiy" else "K")
+        elif ch == "x":
+            tokens.extend(("K", "S"))
+        elif ch == "z":
+            tokens.append("S")
+        else:
+            tokens.append(ch.upper())
+        i += 1
+    return tuple(tokens)
+
+
+def phonetic_key(word: str) -> tuple[str, ...]:
+    """Return a normalized phoneme sequence from CMUdict or a deterministic G2P fallback."""
+    clean = re.sub(r"[^a-z]", "", word.strip().lower())
+    if not clean:
+        return ()
+    cmu = cmu_entries()
+    if clean in cmu:
+        return _strip_stress(cmu[clean][0])
+    return g2p_skeleton(clean)
+
+
+def _seq_edit_distance(a: Sequence[str], b: Sequence[str]) -> int:
+    if a == b:
+        return 0
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, start=1):
+        curr = [i]
+        for j, y in enumerate(b, start=1):
+            cost = int(x != y)
+            curr.append(min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost))
+        prev = curr
+    return prev[-1]
+
+
+@cache
+def _common_word_phone_map() -> dict[tuple[str, ...], str]:
+    """Map CMU phoneme signatures of common spoken English words to the common word."""
+    cmu = cmu_entries()
+    mapping: dict[tuple[str, ...], str] = {}
+    extra_common = frozenset(
+        {
+            "goat",
+            "boat",
+            "coat",
+            "note",
+            "vote",
+            "rote",
+            "moat",
+            "tote",
+            "gate",
+            "mate",
+            "rate",
+            "date",
+            "late",
+            "fate",
+            "bait",
+            "wait",
+            "weight",
+            "bare",
+            "bear",
+            "pair",
+            "pear",
+            "pare",
+            "fair",
+            "fare",
+            "hair",
+            "hare",
+            "mail",
+            "male",
+            "sale",
+            "sail",
+            "tail",
+            "tale",
+            "pale",
+            "pail",
+            "pane",
+            "pain",
+            "rain",
+            "rein",
+            "reign",
+            "vane",
+            "vein",
+            "vain",
+            "ware",
+            "wear",
+            "where",
+            "wood",
+            "would",
+            "know",
+            "no",
+            "two",
+            "too",
+            "to",
+            "for",
+            "four",
+            "fore",
+            "read",
+            "red",
+            "lead",
+            "led",
+            "right",
+            "write",
+            "rite",
+            "site",
+            "sight",
+            "cite",
+            "soul",
+            "sole",
+            "role",
+            "roll",
+            "core",
+            "corps",
+            "cord",
+            "chord",
+            "board",
+            "bored",
+            "peace",
+            "piece",
+            "peak",
+            "peek",
+            "pique",
+            "week",
+            "weak",
+            "seam",
+            "seem",
+            "steel",
+            "steal",
+            "plain",
+            "plane",
+            "brake",
+            "break",
+            "stake",
+            "steak",
+        }
+    )
+    for w in sorted(COMMON_SPOKEN_WORDS | extra_common):
+        prons = cmu.get(w)
+        if prons:
+            for p in prons:
+                sig = _strip_stress(p)
+                mapping.setdefault(sig, w)
+        if len(w) >= 4:
+            skel = g2p_skeleton(w)
+            if len(skel) >= 3:
+                mapping.setdefault(skel, w)
+    return mapping
+
+
+@cache
+def _is_archaic_in_wordnet(word: str) -> bool:
+    wn_en = english()
+    synsets = list(wn_en.synsets(word))
+    if not synsets:
+        return False
+    for syn in synsets:
+        defn = (syn.definition() or "").lower()
+        if not any(marker in defn for marker in _ARCHAIC_MARKERS):
+            return False
+    return True
+
+
+@dataclass(frozen=True)
+class GateEvaluation:
+    name: str
+    passed: bool
+    reasons: list[str] = field(default_factory=list)
+    details: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def check_length_gate(
+    word: str,
+    *,
+    min_length: int = DEFAULT_MIN_LENGTH,
+    max_length: int = DEFAULT_MAX_LENGTH,
+    max_syllables: int = DEFAULT_MAX_SYLLABLES,
+) -> list[str]:
+    reasons: list[str] = []
+    if len(word) < min_length:
+        reasons.append(f"length_too_short:{len(word)}<{min_length}")
+    if len(word) > max_length:
+        reasons.append(f"length_too_long:{len(word)}>{max_length}")
+    syls = estimate_syllables(word)
+    if syls > max_syllables:
+        reasons.append(f"too_many_syllables:{syls}>{max_syllables}")
+    return reasons
+
+
+def check_frequency_gate(
+    word: str,
+    *,
+    frequency_ranks: dict[str, int] | None = None,
+    max_frequency_rank: int = DEFAULT_MAX_FREQUENCY_RANK,
+    domain_allowlist: frozenset[str] = DEFAULT_DOMAIN_ALLOWLIST,
+) -> list[str]:
+    """Reject archaic or obscure dictionary words unless exempt via domain_allowlist."""
+    if word in domain_allowlist:
+        return []
+    known_dict = lemmas()
+    ranks = frequency_ranks if frequency_ranks is not None else load_cached_frequency()
+    if word not in known_dict:
+        if ranks is not None and word in ranks and ranks[word] > max_frequency_rank:
+            return [f"obscure_low_frequency_word:rank={ranks[word]}"]
+        return []
+    if _is_archaic_in_wordnet(word):
+        return ["archaic_or_obsolete_word"]
+    if ranks is not None:
+        rank = ranks.get(word)
+        if rank is None or rank > max_frequency_rank:
+            return [f"obscure_low_frequency_word:rank={rank or 'unranked'}"]
+        return []
+    if word not in cmu_entries():
+        return ["obscure_not_in_spoken_lexicon"]
+    return []
+
+
+def check_owned_proximity_gate(word: str, owned_names: Sequence[str]) -> list[str]:
+    """Reject candidates close in spelling or sound to already-owned names."""
+    if not owned_names:
+        return []
+    word_pk = phonetic_key(word)
+    reasons: list[str] = []
+    for raw_owned in owned_names:
+        owned = raw_owned.strip().lower()
+        if not owned:
+            continue
+        if word == owned:
+            reasons.append(f"owned_name_exact:{owned}")
+            continue
+        dist = levenshtein(word, owned)
+        min_len = min(len(word), len(owned))
+        if dist <= 1 or (min_len >= 5 and dist <= 2 and word[0] == owned[0]):
+            reasons.append(f"too_close_to_owned_spelling:{owned}")
+            continue
+        owned_pk = phonetic_key(owned)
+        if word_pk and owned_pk:
+            if word_pk == owned_pk:
+                reasons.append(f"too_close_to_owned_sound:{owned}")
+                continue
+            if min(len(word_pk), len(owned_pk)) >= 3 and _seq_edit_distance(word_pk, owned_pk) <= 1:
+                reasons.append(f"too_close_to_owned_sound:{owned}")
+                continue
+    return reasons
+
+
+def check_phonetics_gate(
+    word: str,
+    *,
+    max_syllables: int = DEFAULT_MAX_SYLLABLES,
+    tone_profile: str = "organic_grounded",
+    suite_anchors: Sequence[str] = (),
+) -> tuple[list[str], float]:
+    """Hard phonetics + homophone gate returning (failure_reasons, quality_score_0_1)."""
+    report = assess_quality(
+        word,
+        suite_anchors=suite_anchors,
+        tone_profile=tone_profile,
+        max_syllables=max_syllables,
+    )
+    reasons = [f"phonetics:{flag}" for flag in report.flags]
+    common_map = _common_word_phone_map()
+    pk = phonetic_key(word)
+    if pk in common_map and common_map[pk] != word:
+        reasons.append(f"phonetics_homophone_common_word:{common_map[pk]}")
+    return reasons, report.overall
+
+
+def check_dictation_gate(dictation_info: dict[str, Any] | None) -> list[str]:
+    """Hard dictation gate: a name dictation hears as a common word or fails to hear fails."""
+    if not dictation_info:
+        return ["dictation_not_tested"]
+    status = str(dictation_info.get("status") or "not_tested")
+    if status == "not_tested":
+        return ["dictation_not_tested"]
+    if status == "passed":
+        return []
+    misheard = dictation_info.get("misheard") or []
+    cmu = cmu_entries()
+    common_hits = [
+        w
+        for m in misheard
+        if (w := str(m).strip().lower()) and (w in COMMON_SPOKEN_WORDS or w in cmu)
+    ]
+    if common_hits:
+        return [f"dictation_common_word_collision:{common_hits[0]}"]
+    if dictation_info.get("replacement_safe") and dictation_info.get("suggested_replacement"):
+        return []
+    first_mis = str(misheard[0]).strip().lower() if misheard else status
+    return [f"dictation_failed:{first_mis}"]
+
+
+def evaluate_local_gates(
+    name: str,
+    *,
+    min_length: int = DEFAULT_MIN_LENGTH,
+    max_length: int = DEFAULT_MAX_LENGTH,
+    max_syllables: int = DEFAULT_MAX_SYLLABLES,
+    owned_names: Sequence[str] = (),
+    rejected_names: set[str] | frozenset[str] = frozenset(),
+    skipped_names: set[str] | frozenset[str] = frozenset(),
+    frequency_ranks: dict[str, int] | None = None,
+    max_frequency_rank: int = DEFAULT_MAX_FREQUENCY_RANK,
+    domain_allowlist: frozenset[str] = DEFAULT_DOMAIN_ALLOWLIST,
+    tone_profile: str = "organic_grounded",
+) -> GateEvaluation:
+    """Run all deterministic local hard gates before any network call."""
+    word = name.strip().lower()
+    reasons: list[str] = []
+    if word in rejected_names:
+        reasons.append("previously_rejected")
+    if word in skipped_names:
+        reasons.append("previously_skipped")
+    reasons.extend(
+        check_length_gate(
+            word,
+            min_length=min_length,
+            max_length=max_length,
+            max_syllables=max_syllables,
+        )
+    )
+    reasons.extend(check_owned_proximity_gate(word, owned_names))
+    reasons.extend(
+        check_frequency_gate(
+            word,
+            frequency_ranks=frequency_ranks,
+            max_frequency_rank=max_frequency_rank,
+            domain_allowlist=domain_allowlist,
+        )
+    )
+    phonetic_reasons, quality_score = check_phonetics_gate(
+        word,
+        max_syllables=max_syllables,
+        tone_profile=tone_profile,
+    )
+    reasons.extend(phonetic_reasons)
+    return GateEvaluation(
+        name=word,
+        passed=not reasons,
+        reasons=reasons,
+        details={
+            "length": len(word),
+            "syllables": estimate_syllables(word),
+            "quality_score": quality_score,
+        },
+    )

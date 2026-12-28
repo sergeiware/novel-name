@@ -15,7 +15,7 @@ from naming_engine.verifiers import request_with_backoff
 
 FORMULA_URL = "https://formulae.brew.sh/api/formula.json"
 CASK_URL = "https://formulae.brew.sh/api/cask.json"
-INDEX_TTL_SECONDS = 7 * 86400
+INDEX_TTL_SECONDS = 24 * 3600
 
 
 class HomebrewVerifier:
