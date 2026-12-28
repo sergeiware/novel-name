@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>novel-name · Review Queue</title>
+
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <span>novel-name</span>
+      <select id="projectSelect" aria-label="Project"></select>
+    </div>
+    <div class="header-right">
+      <button type="button" class="btn-sm" id="btnUndo" disabled title="Undo last verdict (Z)">↩ Undo <span class="kbd">Z</span></button>
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-view="list" role="tab" aria-selected="true">List</button>
+        <button class="tab" data-view="candidates" role="tab" aria-selected="false">Candidates</button>
+        <button class="tab" data-view="focus" role="tab" aria-selected="false">Focus</button>
+        <button class="tab" data-view="history" role="tab" aria-selected="false">History</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="stats" id="statsBar" aria-live="polite">Loading queue…</div>
+  <div class="kbd-bar" aria-label="Keyboard shortcuts">
+    <span><span class="kbd">↑</span>/<span class="kbd">↓</span> select</span>
+    <span><span class="kbd">Y</span> yes</span>
+    <span><span class="kbd">M</span> maybe</span>
+    <span><span class="kbd">N</span> no</span>
+    <span><span class="kbd">F</span> note</span>
+    <span><span class="kbd">Space</span> listen</span>
+    <span><span class="kbd">Z</span> undo</span>
+  </div>
+  <div class="live-status" id="liveStatus" role="status">Connecting…</div>
+  <button type="button" class="btn-sm" id="btnFiltered" aria-pressed="false">Show filtered names</button>
+  <main id="mainView"></main>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script type="module" src="./web/main.js"></script>
+</body>
+</html>

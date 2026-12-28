@@ -142,3 +142,74 @@ Set `voices`, `models`, `sentences`, `pass_share`, `speaker` and `transcriber` u
 ## License
 
 MIT
+
+## Review web app
+
+The standard member app lives in [`apps/review`](apps/review), with a separate
+Python environment and frontend build. It imports this repository's naming engine;
+ranking, immediate verdicts, notes, tags, undo and background search stay there.
+Server routes are unprefixed. Configure the HTTPS ingress to expose `/novel-name/`
+and strip that prefix before forwarding to loopback port 8525.
+
+```sh
+cd apps/review
+uv lock
+uv sync --locked
+npm install --package-lock-only
+npm ci
+npm run build
+uv run novel-name-review serve --with-loop
+```
+
+For PostgreSQL, use `uv sync --locked --extra postgres`.
+
+From this environment `uv run nn serve --port 8525 --with-loop` starts the same app.
+The old `--prefix` flag is retired; prefix routing belongs to ingress. The default
+bind is `127.0.0.1`; the kit refuses non-loopback binds. The generated host launch
+uses the `novel-name-review` entry point and `webapp.toml` start arguments.
+
+Set these outside this public repository:
+
+| Variable | Value |
+| --- | --- |
+| `TAILNET_APP_PORT` | Host-assigned port, normally `8525`; `--port` overrides it. |
+| `TAILNET_APP_HOST` | `127.0.0.1` (the app entry point reads it). |
+| `TAILNET_APP_ALLOWED_HOSTS` | Comma-separated exact incoming Host values, including ports when present. |
+| `NOVEL_NAME_REVIEW_USERS` | Comma-separated allowed tailnet logins. |
+| `NOVEL_NAME_REVIEW_ORIGINS` | Comma-separated exact external origins, without a trailing slash. |
+| `TAILNET_APP_REVISION` | Deployed source revision. |
+| `TAILNET_APP_STATE_DIR` | Private per-app state directory containing host/repo receipts. |
+| `NAMING_DB_URL` | Production database URL. Never log or commit its value. |
+| `NAMING_DB_SCHEMA` | Optional PostgreSQL schema. |
+| `NOVEL_NAME_REVIEW_CONFIG` | Optional path to private TOML with `allowed_users`, `allowed_hosts`, `allowed_origins` string arrays. |
+
+The three allowlist environment variables override the corresponding TOML arrays,
+including an explicitly empty value. Empty lists fail closed. The page and its reads
+need no login of their own: the app binds to loopback, and the ingress in front of it
+must require the sign-in. Every Host must be configured. All
+writes and their safe authorization GETs require both the proxy-injected
+`Tailscale-User-Login` and an exact allowed, same-host `Origin`, before reading a
+body. Tailscale Serve must strip caller-supplied identity headers. No credentials,
+users or host bindings belong in this repository.
+
+Use `uv run novel-name-review serve --demo` (or `uv run nn serve --demo`) for
+reversible practice in an automatically removed temporary database. It ignores
+production database settings and cannot run the search loop. Follow
+[`onboarding-asks.md`](apps/review/onboarding-asks.md) for every control and state,
+including the required screenshots and independent visual review.
+
+```sh
+uv run pytest tests/test_app.py
+uv run pytest tests/test_cli.py
+npm test -- tests/js/queue.test.js
+npm test -- tests/js/page.test.js
+uv run tailnet-app-kit icons --check --dir .
+uv run tailnet-app-kit check --repo --binding "$APP_BINDING" --machine "$APP_MACHINE" \
+  --test-command "sh -c 'python -m pytest tests/test_app.py && python -m pytest tests/test_cli.py && python -m pytest tests/test_frontend.py'"
+uv run tailnet-app-kit check --host --app novel-name --binding "$APP_BINDING" --machine "$APP_MACHINE"
+uv run tailnet-app-kit check "$REVIEW_APP_URL" --out conformance.json
+```
+
+`APP_BINDING` names the private host binding, `APP_MACHINE` its machine key, and
+`REVIEW_APP_URL` the public app URL. The last two checks run on the serving host
+and another tailnet device respectively.

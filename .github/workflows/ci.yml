@@ -43,3 +43,25 @@ jobs:
           PY
           /tmp/pkg-smoke/bin/novel-name --help
           /tmp/pkg-smoke/bin/nn --help
+
+  review-app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/review
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/review/package-lock.json
+      - run: uv sync --locked
+      - run: npm ci
+      - run: npm run build
+      - run: uv run ruff check src tests
+      - run: uv run ruff format --check src tests
+      - run: uv run pytest tests/test_app.py
+      - run: uv run pytest tests/test_cli.py
+      - run: uv run pytest tests/test_frontend.py

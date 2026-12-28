@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import json
-import threading
 from pathlib import Path
-from urllib.request import Request, urlopen
 
 from typer.testing import CliRunner
 
@@ -14,7 +12,6 @@ from naming_engine.models import CandidateSeed, CollisionResult
 from naming_engine.online_learner import OnlineTasteModel
 from naming_engine.review_queue import get_ranked_queue, list_projects_summary, submit_answer
 from naming_engine.storage.adapter import StorageAdapter
-from naming_engine.web_ui import create_review_server
 
 
 def _seed_project(tmp_path: Path) -> tuple[StorageAdapter, str]:
@@ -171,115 +168,6 @@ def test_online_learner_holdout_gate_blocks_worse_calibration() -> None:
         {"kora": 95.0, "luma": 95.0, "hyperionium": 10.0, "chronolith": 10.0}
     )
     assert inv_diag.calibrated_accuracy == 1.0
-
-
-def test_review_web_server_api_and_prefix_routing(tmp_path: Path) -> None:
-    store, _ = _seed_project(tmp_path)
-    server = create_review_server(store, host="127.0.0.1", port=0, prefix="/novel-name")
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        base = f"http://127.0.0.1:{port}/novel-name"
-        with urlopen(f"{base}/healthz") as resp:
-            assert json.loads(resp.read().decode()) == {"ok": True}
-        with urlopen(f"{base}/") as resp:
-            html = resp.read().decode()
-            assert "novel-name" in html
-            assert 'class="tab active" data-view="list"' in html
-            assert "btnUndo" in html
-            assert "btnRefreshRanking" in html
-            assert 'rel="icon" type="image/svg+xml"' in html
-        with urlopen(f"{base}/favicon.svg") as resp:
-            assert "image/svg+xml" in resp.headers.get("Content-Type", "")
-            svg = resp.read().decode()
-            assert "<svg" in svg
-        with urlopen(f"{base}/apple-touch-icon.png") as resp:
-            assert "image/png" in resp.headers.get("Content-Type", "")
-            assert resp.read()[:8] == b"\x89PNG\r\n\x1a\n"
-        with urlopen(f"{base}/manifest.webmanifest") as resp:
-            assert "application/manifest+json" in resp.headers.get("Content-Type", "")
-            manifest = json.loads(resp.read().decode())
-            assert manifest["short_name"] == "novel-name"
-        with urlopen(f"{base}/api/queue?project=demo-proj&offset=0&limit=3") as resp:
-            q_page1 = json.loads(resp.read().decode())
-            assert len(q_page1["queue"]) == 3
-            assert q_page1["total_waiting"] == 6
-            assert q_page1["has_more"] is True
-        with urlopen(f"{base}/api/queue?project=demo-proj&offset=3&limit=3") as resp:
-            q_page2 = json.loads(resp.read().decode())
-            assert len(q_page2["queue"]) == 3
-            assert q_page2["has_more"] is False
-        with urlopen(f"{base}/api/queue?project=demo-proj&limit=10") as resp:
-            q = json.loads(resp.read().decode())
-            assert q["stats"]["waiting_count"] == 6
-            top_name = q["queue"][0]["name"]
-
-        req = Request(
-            f"{base}/api/answer",
-            data=json.dumps(
-                {
-                    "project": "demo-proj",
-                    "name": top_name,
-                    "action": "no",
-                    "reason_tags": [],
-                    "feedback_note": "crisp",
-                }
-            ).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urlopen(req) as resp:
-            ans = json.loads(resp.read().decode())
-            assert ans["recorded"]["name"] == top_name
-            assert ans["stats"]["waiting_count"] == 5
-            assert all(item["name"] != top_name for item in ans["queue"])
-            review_id = ans["recorded"]["id"]
-
-        undo_req = Request(
-            f"{base}/api/undo",
-            data=json.dumps(
-                {
-                    "project": "demo-proj",
-                    "review_id": review_id,
-                    "name": top_name,
-                    "restore_stage_status": "verified_clean",
-                }
-            ).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urlopen(undo_req) as resp:
-            undone = json.loads(resp.read().decode())
-            assert undone["undone"]["name"] == top_name
-            assert undone["undone"]["restored_stage_status"] == "verified_clean"
-            assert undone["stats"]["waiting_count"] == 6
-            assert any(item["name"] == top_name for item in undone["queue"])
-
-        like_req = Request(
-            f"{base}/api/answer",
-            data=json.dumps(
-                {
-                    "project": "demo-proj",
-                    "name": top_name,
-                    "action": "yes",
-                    "reason_tags": [],
-                    "feedback_note": "strong contender",
-                }
-            ).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urlopen(like_req) as resp:
-            assert resp.status == 200
-        with urlopen(f"{base}/api/candidates?project=demo-proj") as resp:
-            cands_body = json.loads(resp.read().decode())
-            assert cands_body["count"] == 1
-            assert cands_body["candidates"][0]["name"] == top_name
-            assert cands_body["candidates"][0]["feedback_note"] == "strong contender"
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def test_queue_cli_next_answer_status(tmp_path: Path) -> None:

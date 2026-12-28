@@ -6,7 +6,9 @@ __pycache__/
 *.db
 *.sqlite
 *.egg-info/
-dist/
+dist
+.dist-*
 build/
 target/
 Cargo.lock
+node_modules
