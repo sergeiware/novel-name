@@ -247,3 +247,91 @@ def test_cli_sync_corpora_and_corpora_status(tmp_path: Path) -> None:
     assert "lexical_corpus:" in r_status.output
     assert "kaikki:la" in r_status.output
     assert "CC-BY-SA-4.0" in r_status.output
+
+
+def test_kaikki_parser_drops_form_of_and_foreign_grammatical_inflections(tmp_path: Path) -> None:
+    dump_path = tmp_path / "kaikki" / "Spanish.jsonl.gz"
+    _write_gz_jsonl(
+        dump_path,
+        [
+            {
+                "word": "quejen",
+                "pos": "verb",
+                "senses": [
+                    {
+                        "glosses": [
+                            "only used in se quejen, third-person plural "
+                            "present subjunctive of quejarse"
+                        ],
+                        "tags": ["form-of"],
+                        "form_of": [{"word": "quejarse"}],
+                    }
+                ],
+            },
+            {
+                "word": "saileet",
+                "pos": "noun",
+                "senses": [{"glosses": ["nominative plural of säile"]}],
+            },
+            {
+                "word": "wittere",
+                "pos": "verb",
+                "senses": [{"glosses": ["first/third-person singular subjunctive I"]}],
+            },
+            {
+                "word": "sailioi",
+                "pos": "verb",
+                "senses": [{"glosses": ["present active indicative connegative"]}],
+            },
+            {
+                "word": "brisa",
+                "pos": "noun",
+                "sounds": [{"ipa": "/ˈbɾi.sa/"}],
+                "senses": [{"glosses": ["breeze, gentle wind"], "topics": ["meteorology"]}],
+            },
+        ],
+    )
+    items = list(corpora.iter_kaikki_jsonl(dump_path, "es"))
+    assert [it.word for it in items] == ["brisa"]
+    assert items[0].field == "meteorology"
+
+
+def test_sync_corpora_replaces_stale_inflection_rows_on_resync(tmp_path: Path) -> None:
+    store = StorageAdapter(f"sqlite:///{tmp_path / 'resync.db'}")
+    store.init_db()
+    store.upsert_lexical_entries(
+        [
+            {
+                "word": "quejen",
+                "source": "kaikki:es",
+                "language": "es",
+                "meaning": "third-person plural present subjunctive",
+                "sound_spelling": "",
+                "license": "CC-BY-SA-4.0",
+                "field": "general",
+                "pos": "verb",
+                "roots_json": {},
+            }
+        ]
+    )
+    dump_dir = tmp_path / "dumps"
+    _write_gz_jsonl(
+        dump_dir / "kaikki" / "Spanish.jsonl.gz",
+        [
+            {
+                "word": "brisa",
+                "pos": "noun",
+                "senses": [{"glosses": ["breeze, gentle wind"], "topics": ["meteorology"]}],
+            }
+        ],
+    )
+    corpora.sync_corpora(
+        store,
+        sources=["kaikki:es"],
+        dump_dir=dump_dir,
+        skip_registry_filter=True,
+        low_priority=False,
+    )
+    words = {r["word"] for r in store.iter_lexical_corpus(sources=["kaikki:es"])}
+    assert words == {"brisa"}
+

@@ -947,6 +947,18 @@ class StorageAdapter:
                 conn.execute(stmt)
         return len(rows)
 
+    def replace_lexical_source(
+        self,
+        source: str,
+        entries: list[dict[str, Any]],
+        *,
+        chunk_size: int = 1000,
+    ) -> int:
+        """Delete stale rows for one corpus source and upsert the fresh clean rows."""
+        with self.engine.begin() as conn:
+            conn.execute(delete(lexical_corpus).where(lexical_corpus.c.source == source))
+        return self.upsert_lexical_entries(entries, chunk_size=chunk_size)
+
     def upsert_corpus_source(self, receipt: dict[str, Any]) -> None:
         source = str(receipt.get("source") or "").strip()
         if not source:
