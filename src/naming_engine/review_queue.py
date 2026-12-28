@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from typing import Any
 
 from sqlalchemy import func, select
@@ -204,12 +205,27 @@ def _compute_stats(
     }
 
 
+@lru_cache(maxsize=8192)
+def _cached_base_quality_score(norm: str) -> float:
+    return round(assess_quality(norm).overall * 100.0, 2)
+
+
+_MODEL_CACHE_LOCK = threading.Lock()
+_MODEL_CACHE: dict[tuple[str, int, str], OnlineTasteModel] = {}
+
+
 def build_online_model(
     store: StorageAdapter,
     project: dict[str, Any],
     reviews: list[dict[str, Any]],
 ) -> OnlineTasteModel:
     project_id = project["id"]
+    latest_id = str(reviews[0].get("id") or "") if reviews else ""
+    cache_key = (project_id, len(reviews), latest_id)
+    with _MODEL_CACHE_LOCK:
+        cached = _MODEL_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     all_cands = store.list_candidates(project_id)
     meta_by_norm = {
         c["normalized_name"]: {
@@ -225,9 +241,12 @@ def build_online_model(
         norm = str(rev.get("normalized_name") or rev.get("name") or "").strip().lower()
         if not norm or norm in base_scores:
             continue
-        q = assess_quality(norm)
-        base_scores[norm] = round(q.overall * 100.0, 2)
+        base_scores[norm] = _cached_base_quality_score(norm)
     model.validate_against_history(base_scores)
+    with _MODEL_CACHE_LOCK:
+        if len(_MODEL_CACHE) > 32:
+            _MODEL_CACHE.clear()
+        _MODEL_CACHE[cache_key] = model
     return model
 
 

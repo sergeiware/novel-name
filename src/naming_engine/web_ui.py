@@ -153,7 +153,14 @@ class _QueueCache:
         def _warm() -> None:
             try:
                 projects = self._refresh_projects_sync()
-                for proj in projects[:5]:
+                ordered = sorted(
+                    projects,
+                    key=lambda p: (
+                        p.get("waiting_count", 0) == 0,
+                        p.get("status") != "active",
+                    ),
+                )
+                for proj in ordered[:2]:
                     slug = str(proj.get("slug") or "")
                     if slug:
                         self._refresh_queue_sync(slug)
