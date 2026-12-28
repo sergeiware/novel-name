@@ -353,7 +353,8 @@ def cmd_check(
         return
     checked = payload["surfaces_checked"]
     surf_hdr = " ".join(f"{s.upper():<8}" for s in checked if s != "github")
-    typer.echo(f"Profile: {payload['profile']} (required: {', '.join(payload['required_surfaces']) or 'none'})")
+    req_str = ", ".join(payload["required_surfaces"]) or "none"
+    typer.echo(f"Profile: {payload['profile']} (required: {req_str})")
     typer.echo(f"{'NAME':<14} {'GATE':<6} {'QUAL':>5}  {surf_hdr}  TOP GITHUB")
     for row in payload["results"]:
         gate = "PASS" if row["registry_gate_passed"] else "FAIL"

@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 import httpx
 
 from naming_engine.dictation import check_names as run_dictation_check
 from naming_engine.dictation import dictation_settings
-from naming_engine.models import CollisionResult, normalize_name
+from naming_engine.models import CollisionResult
 from naming_engine.profiles import load_profile
 from naming_engine.quality import assess_quality, quality_lexicon
 from naming_engine.ranking import evaluate_registry_gate
 from naming_engine.verifiers import DEFAULT_USER_AGENT, VerifierAdapter, get_verifier
+
+
+def _normalize_name(raw: str) -> str:
+    return re.sub(r"[^a-z0-9-]", "", raw.strip().lower())
 
 
 def _resolve_surfaces(
@@ -97,7 +102,7 @@ def check_names_adhoc(
     cleaned_pairs: list[tuple[str, str]] = []
     seen: set[str] = set()
     for raw in names:
-        norm = normalize_name(raw)
+        norm = _normalize_name(raw)
         if not norm or norm in seen:
             continue
         seen.add(norm)
@@ -108,15 +113,16 @@ def check_names_adhoc(
     prof = load_profile(profile)
     target_surfaces = _resolve_surfaces(
         list(prof.required_surfaces),
-        [s for tier in prof.verification_tiers for s in tier],
+        prof.profile_surfaces(),
         surfaces,
     )
     normalized_list = [norm for _, norm in cleaned_pairs]
+    surface_cfg = prof.verification.get("surface_config") or {}
     collisions_by_name = asyncio.run(
         _run_verifiers_async(
             normalized_list,
             target_surfaces,
-            prof.verifiers,
+            surface_cfg,
             verifier_overrides=verifier_overrides,
         )
     )
@@ -138,15 +144,13 @@ def check_names_adhoc(
     for raw, norm in cleaned_pairs:
         surf_map = collisions_by_name.get(norm, {})
         status_map = {surf: res.status for surf, res in surf_map.items()}
-        gate_passed, disqualify_reasons = evaluate_registry_gate(
-            status_map, required_surfaces=required_checked
-        )
+        gate = evaluate_registry_gate(surf_map, required_surfaces=required_checked)
         q_report = assess_quality(norm, max_syllables=prof.max_syllables, lexicon=lex)
         row: dict[str, Any] = {
             "name": raw,
             "normalized_name": norm,
-            "registry_gate_passed": gate_passed,
-            "disqualify_reasons": disqualify_reasons,
+            "registry_gate_passed": gate.passed,
+            "disqualify_reasons": list(gate.disqualify_reasons),
             "quality_passed": q_report.pass_gate,
             "quality_score": round(q_report.overall, 3),
             "quality_flags": list(q_report.flags),
