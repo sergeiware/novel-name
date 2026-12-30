@@ -361,13 +361,50 @@ def cmd_run(
         "heuristic", "--backend", help="Judge backend: heuristic, openai, anthropic, gemini."
     ),
     model: str | None = typer.Option(None, "--model", help="Optional judge model override."),
+    orchestrator: str | None = typer.Option(
+        None,
+        "--orchestrator",
+        help="Execution orchestrator: local or airflow (default: config or local).",
+    ),
+    config_file: Path | None = typer.Option(
+        None, "--config", help="Optional TOML config path for orchestrator settings."
+    ),
     json_output: bool = typer.Option(False, "--json", help="Print full pipeline result as JSON."),
     db: str | None = typer.Option(None, "--db", help="Database URL."),
 ) -> None:
     """Push-button end-to-end naming pipeline (generate -> verify -> dictation -> judge -> rank)."""
-    frame = yaml.safe_load(frame_file.read_text(encoding="utf-8")) if frame_file else None
+    from naming_engine import orchestrator as orch
+
+    orch_cfg = _run(lambda: orch.load_orchestrator_config(config_file, mode_override=orchestrator))
     gen_list = [g.strip() for g in generators.split(",") if g.strip()] if generators else None
     surf_list = [s.strip() for s in surfaces.split(",") if s.strip()] if surfaces else None
+    if orch_cfg.mode == "airflow":
+        conf = orch.build_nn_run_conf(
+            project,
+            generate_limit=generate_limit,
+            verify_limit=verify_limit,
+            dictation_limit=dictation_limit,
+            judge_limit=judge_limit,
+            top=top,
+            generators=gen_list,
+            surfaces=surf_list,
+            frame_file=frame_file,
+            no_dictation=no_dictation,
+            backend=backend,
+            model=model,
+            db=db,
+        )
+        payload = _run(lambda: orch.trigger_airflow_run(orch_cfg, conf))
+        if json_output:
+            typer.echo(json.dumps(payload, indent=2, default=str))
+            return
+        typer.echo(
+            f"Triggered Airflow DAG {payload['dag_id']} (run_id={payload['dag_run_id']}, "
+            f"state={payload['state']}): {payload['airflow_url']}"
+        )
+        return
+
+    frame = yaml.safe_load(frame_file.read_text(encoding="utf-8")) if frame_file else None
     payload = _run(
         lambda: pipeline.run_pipeline(
             _storage(db),
@@ -400,6 +437,33 @@ def cmd_run(
                 f"{c['quality_score']:>6.1f} {c['dictation_score']:>6.1f} "
                 f"{c['feedback_alignment_score']:>6.1f}"
             )
+
+
+@app.command("airflow-dag")
+def cmd_airflow_dag(
+    dag_id: str = typer.Option("novel_name_run", "--dag-id", help="Airflow DAG id."),
+    retries: int = typer.Option(2, "--retries", help="Airflow task retry count."),
+    retry_delay_seconds: int = typer.Option(
+        60, "--retry-delay-seconds", help="Delay between Airflow retries in seconds."
+    ),
+    out: Path | None = typer.Option(
+        None, "--out", help="Write the rendered DAG Python file to this path (default: stdout)."
+    ),
+) -> None:
+    """Render an OS-agnostic Airflow DAG file that delegates to `nn run --orchestrator local`."""
+    from naming_engine.orchestrator import render_airflow_dag_file
+
+    source = render_airflow_dag_file(
+        dag_id=dag_id,
+        retries=retries,
+        retry_delay_seconds=retry_delay_seconds,
+    )
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(source, encoding="utf-8")
+        typer.echo(f"Wrote Airflow DAG to {out}")
+        return
+    typer.echo(source, nl=False)
 
 
 @app.command("check")

@@ -360,6 +360,7 @@ postgres = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.14.0" },
+    { name = "apache-airflow", marker = "extra == 'airflow'", specifier = ">=2.9.0" },
     { name = "cmudict", specifier = ">=1.0.32" },
     { name = "faster-whisper", marker = "extra == 'dictation'", specifier = ">=1.2.1" },
     { name = "httpx", specifier = ">=0.28.0" },
@@ -377,7 +378,7 @@ requires-dist = [
     { name = "typer", specifier = ">=0.15.0" },
     { name = "wn", specifier = ">=0.9.5" },
 ]
-provides-extras = ["postgres", "dictation", "dev"]
+provides-extras = ["postgres", "airflow", "dictation", "dev"]
 
 [[package]]
 name = "novel-name-review"
