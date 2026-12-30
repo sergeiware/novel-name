@@ -18,6 +18,7 @@ Workflow: `.github/workflows/first-releases.yml` (publishes one package per run 
 - [magist](npm/magist/README.md)
 - [mezzi](npm/mezzi/README.md)
 - [novel-name](npm/novel-name/README.md)
+- [tecta](npm/tecta/README.md)
 
 Workflow: `.github/workflows/first-releases-npm.yml` (publishes one package per run via npm Trusted Publishing once the initial `0.0.1` package exists on npm).
 

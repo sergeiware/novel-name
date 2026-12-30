@@ -1,0 +1,38 @@
+{
+  "name": "tecta",
+  "version": "0.0.1",
+  "description": "Small local memory for tools and agents: save short notes and find them again",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "bin": {
+    "tecta": "bin/tecta.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20.11"
+  },
+  "keywords": [
+    "memory",
+    "notes",
+    "search",
+    "cli",
+    "agents"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sergeiware/novel-name.git",
+    "directory": "first-releases/npm/tecta"
+  }
+}

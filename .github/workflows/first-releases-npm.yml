@@ -7,7 +7,7 @@ on:
         description: Package to publish on npm
         required: true
         type: choice
-        options: [binto, gravion, magist, mezzi, novel-name]
+        options: [binto, gravion, magist, mezzi, novel-name, tecta]
 
 permissions:
   contents: read
