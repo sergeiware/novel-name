@@ -1,5 +1,5 @@
 {
-  "name": "tecta",
+  "name": "@sergeiware/tecta",
   "version": "0.0.1",
   "description": "Small local memory for tools and agents: save short notes and find them again",
   "type": "module",
