@@ -664,8 +664,8 @@ class ContinuousSweepLoop:
                 results.append({"project": slug, "skipped": True, "waiting": waiting})
                 continue
             try:
-                gen = pipeline.run_generation(self.store, slug)
-                ver = pipeline.run_verification(self.store, slug, limit=self.verify_batch)
+                gen = pipeline.generate(self.store, slug)
+                ver = pipeline.verify(self.store, slug, limit=self.verify_batch)
                 results.append(
                     {
                         "project": slug,
