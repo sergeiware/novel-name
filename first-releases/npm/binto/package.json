@@ -1,5 +1,5 @@
 {
-  "name": "binto",
+  "name": "@sergeiware/binto",
   "version": "0.0.1",
   "description": "App registry validator and health checker for self-hosted web apps.",
   "license": "MIT",

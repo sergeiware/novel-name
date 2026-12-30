@@ -5,7 +5,7 @@ Small local memory for tools and agents: save short notes and find them again.
 ## Install
 
 ```bash
-npm install -g tecta
+npm install -g @sergeiware/tecta
 ```
 
 ## CLI
@@ -22,7 +22,7 @@ use another file. Nothing is sent anywhere.
 ## Library
 
 ```js
-import { openStore } from "tecta";
+import { openStore } from "@sergeiware/tecta";
 
 const store = openStore("./notes.jsonl");
 store.add("The deploy key rotates in March", ["ops"]);

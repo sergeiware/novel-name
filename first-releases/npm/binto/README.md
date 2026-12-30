@@ -5,7 +5,7 @@
 ## Usage
 
 ```sh
-npm install -g binto
+npm install -g @sergeiware/binto
 binto check apps.json
 binto health apps.json
 ```
