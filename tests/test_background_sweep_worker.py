@@ -12,7 +12,7 @@ def test_background_sweep_worker_calls_real_pipeline_generate_and_verify(
 ) -> None:
     store = StorageAdapter(f"sqlite:///{tmp_path / 'naming.db'}")
     store.init_db()
-    store.ensure_project("demo-sweep", "oss-creative", {"description": "test"})
+    store.create_project("demo-sweep", "oss-creative", {"description": "test"})
 
     calls: list[tuple[str, str]] = []
 
