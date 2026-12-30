@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from naming_engine import pipeline
-from naming_engine.review_queue import BackgroundSweepWorker
+from naming_engine.review_queue import ContinuousSweepLoop
 from naming_engine.storage.adapter import StorageAdapter
 
 
@@ -27,7 +27,7 @@ def test_background_sweep_worker_calls_real_pipeline_generate_and_verify(
     monkeypatch.setattr(pipeline, "generate", fake_generate)
     monkeypatch.setattr(pipeline, "verify", fake_verify)
 
-    worker = BackgroundSweepWorker(store, project_slug="demo-sweep", min_buffer=5, verify_batch=10)
+    worker = ContinuousSweepLoop(store, project_slug="demo-sweep", min_buffer=5, verify_batch=10)
     results = worker.run_once()
     assert len(results) == 1
     assert "error" not in results[0]
